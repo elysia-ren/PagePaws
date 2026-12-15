@@ -1,0 +1,153 @@
+using DocBatchMaster.Core;
+using DocBatchMaster.Core.Files;
+using DocBatchMaster.Core.Pipeline;
+using DocBatchMaster.Tests.Support;
+
+namespace DocBatchMaster.Tests.Core;
+
+/// <summary>输出目录守卫必须按真实物理路径识别 Junction/符号链接，而不是只比较字符串前缀。</summary>
+public sealed class PathIdentityTests
+{
+    private static readonly HashSet<string> WordDocs = new(StringComparer.OrdinalIgnoreCase) { ".doc", ".docx" };
+
+    [Fact]
+    public void OutputJunctionPointingAtSourceDirectoryIsRejected()
+    {
+        using var folder = new TempFolder().Create();
+        var sourceDir = folder.Folder("source");
+        var source = folder.File("source/a.docx", "original");
+        var alias = Path.Combine(folder.FullPath, "alias");
+        TestJunction.Create(alias, sourceDir);
+        try
+        {
+            var problem = BatchPipelineExecutor.Validate([new BatchInput(source, "a.docx")], alias);
+
+            Assert.NotNull(problem);
+            Assert.Contains("输出目录", problem);
+            Assert.Equal("original", File.ReadAllText(source));
+        }
+        finally
+        {
+            TestJunction.Delete(alias);
+        }
+    }
+
+    [Fact]
+    public void OutputJunctionPointingAtSourceParentIsRejected()
+    {
+        using var folder = new TempFolder().Create();
+        var parent = folder.Folder("parent");
+        var source = folder.File("parent/inner/a.docx", "original");
+        var alias = Path.Combine(folder.FullPath, "alias");
+        TestJunction.Create(alias, parent);
+        try
+        {
+            var problem = BatchPipelineExecutor.Validate([new BatchInput(source, "a.docx")], alias);
+
+            Assert.NotNull(problem);
+            Assert.Contains("输出目录", problem);
+        }
+        finally
+        {
+            TestJunction.Delete(alias);
+        }
+    }
+
+    [Fact]
+    public void OutputJunctionPointingAtASubdirectoryInsideSourceIsAllowed()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("source/a.docx", "original");
+        var realOutput = folder.Folder("source/Output");
+        var alias = Path.Combine(folder.FullPath, "alias");
+        TestJunction.Create(alias, realOutput);
+        try
+        {
+            var problem = BatchPipelineExecutor.Validate([new BatchInput(source, "a.docx")], alias);
+
+            Assert.Null(problem);
+        }
+        finally
+        {
+            TestJunction.Delete(alias);
+        }
+    }
+
+    [Fact]
+    public void FileCollectorExcludesOutputDirectoryReachedThroughJunction()
+    {
+        using var folder = new TempFolder().Create();
+        var sourceRoot = folder.Folder("source");
+        folder.File("source/a.docx");
+        folder.File("source/Output/上次产物.docx");
+        var alias = Path.Combine(folder.FullPath, "output-alias");
+        TestJunction.Create(alias, folder.Folder("source/Output"));
+        try
+        {
+            var inputs = FileCollector.Collect([sourceRoot], WordDocs, excludedDirectory: alias);
+
+            var input = Assert.Single(inputs);
+            Assert.Equal("a.docx", input.RelativePath);
+        }
+        finally
+        {
+            TestJunction.Delete(alias);
+        }
+    }
+
+    [Fact]
+    public void ValidateFailsClosedWhenOutputPathCannotBeResolved()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("a.docx");
+        var blocker = folder.File("not-a-directory");
+
+        var problem = BatchPipelineExecutor.Validate([new BatchInput(source, "a.docx")], Path.Combine(blocker, "Output"));
+
+        Assert.NotNull(problem);
+        Assert.Contains("无法确认输出目录", problem);
+    }
+
+    [Fact]
+    public async Task OutputJunctionSwappedDuringBatchIsCaughtBeforeSecondFileIsCopied()
+    {
+        using var folder = new TempFolder().Create();
+        var sourceRoot = folder.Folder("source");
+        var a = folder.File("source/a.docx", "original-a");
+        var b = folder.File("source/b.docx", "original-b");
+        var output = folder.Folder("Output");
+        var movedOutput = folder.FullPath + "-Output-moved";
+        var swapped = false;
+        var processor = new FakeProcessor("t.swap", context =>
+        {
+            if (!swapped)
+            {
+                swapped = true;
+                Directory.Move(context.OutputDirectory, movedOutput);
+                TestJunction.Create(context.OutputDirectory, sourceRoot);
+            }
+            return ProcessResult.Ok("done");
+        });
+
+        try
+        {
+            var summary = await new BatchPipelineExecutor().ExecuteBatchAsync(
+                [new BatchInput(a, "a.docx"), new BatchInput(b, "b.docx")],
+                [new PipelineStep(processor, new FakeOptions())],
+                output,
+                null,
+                CancellationToken.None);
+
+            Assert.Equal(FileOutcome.Success, summary.Results[0].Outcome);
+            Assert.Equal(FileOutcome.Failed, summary.Results[1].Outcome);
+            Assert.Contains("输出目录安全校验失败", summary.Results[1].Message);
+            Assert.Equal("original-a", await File.ReadAllTextAsync(a));
+            Assert.Equal("original-b", await File.ReadAllTextAsync(b));
+            Assert.False(File.Exists(Path.Combine(sourceRoot, "b_2.docx")));
+        }
+        finally
+        {
+            TestJunction.Delete(output);
+        }
+    }
+}

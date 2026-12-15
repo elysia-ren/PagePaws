@@ -57,7 +57,7 @@ public sealed class OpenXmlFastReplaceProcessor : FileProcessorBase<OpenXmlRepla
             return replaced == 0
                 ? (ProcessResult.Ok("未找到匹配内容，文件未改动", context.WorkingPath), false)
                 : (ProcessResult.Ok($"已替换 {replaced} 处", context.WorkingPath), true);
-        }, token));
+        }, OpenXmlValidationScope.MainDocument, token));
     }
 
     /// <summary>返回替换次数。</summary>

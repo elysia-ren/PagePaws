@@ -6,9 +6,21 @@ using DocBatchMaster.Core.Files;
 
 namespace DocBatchMaster.Engines.Processors.OpenXml;
 
+/// <summary>按操作指定需要校验的部件，避免整包校验误杀 WPS 历史文档。</summary>
+[Flags]
+internal enum OpenXmlValidationScope
+{
+    None = 0,
+    MainDocument = 1,
+    CoreProperties = 2,
+    ExtendedProperties = 4,
+    CustomProperties = 8,
+}
+
 /// <summary>
-/// OpenXML 路线（路线 3）的公共外壳：文件头预检、打开 .docx、保存前 OpenXmlValidator 校验、保存。
+/// OpenXML 路线（路线 3）的公共外壳：文件头预检、在临时副本上编辑、按操作校验、原子替换。
 /// 只接受未加密的 .docx；加密/旧格式由调用方转用文档引擎步骤。
+/// 原文件（流水线中的工作副本）在成功替换前始终不被改写。
 /// </summary>
 internal static class OpenXmlSupport
 {
@@ -26,45 +38,129 @@ internal static class OpenXmlSupport
         };
     }
 
-    /// <summary>
-    /// body 返回 (结果, 是否修改了文档)。只有修改成功且 OpenXmlValidator 校验通过才写回文件。
-    /// </summary>
+    /// <summary>兼容旧调用：默认只校验正文主部件。</summary>
     public static ProcessResult Edit(
         string path,
         Func<WordprocessingDocument, (ProcessResult Result, bool Modified)> body,
+        CancellationToken token)
+    {
+        return Edit(path, body, OpenXmlValidationScope.MainDocument, token, afterTempSaved: null);
+    }
+
+    public static ProcessResult Edit(
+        string path,
+        Func<WordprocessingDocument, (ProcessResult Result, bool Modified)> body,
+        OpenXmlValidationScope validationScope,
+        CancellationToken token)
+    {
+        return Edit(path, body, validationScope, token, afterTempSaved: null);
+    }
+
+    /// <summary>
+    /// 事务式编辑：原文件 → 同目录临时文件 → 在临时文件上编辑并校验 → 保存 →
+    /// 同卷 File.Replace 原子替换。任何一步失败都删除临时文件，原工作副本保持不变。
+    /// afterTempSaved 仅供测试模拟保存后的提交失败，生产调用传 null。
+    /// </summary>
+    internal static ProcessResult Edit(
+        string path,
+        Func<WordprocessingDocument, (ProcessResult Result, bool Modified)> body,
+        OpenXmlValidationScope validationScope,
+        CancellationToken token,
+        Action<string>? afterTempSaved)
+    {
+        if (Preflight(path) is { } problem) return problem;
+
+        var fullPath = Path.GetFullPath(path);
+        var directory = Path.GetDirectoryName(fullPath)!;
+        var tempPath = Path.Combine(directory, "." + Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        var committed = false;
+        try
+        {
+            File.Copy(fullPath, tempPath, overwrite: false);
+
+            ProcessResult result;
+            using (var document = WordprocessingDocument.Open(
+                       tempPath,
+                       isEditable: true,
+                       new OpenSettings { AutoSave = false }))
+            {
+                token.ThrowIfCancellationRequested();
+                var (bodyResult, modified) = body(document);
+                result = bodyResult;
+                if (!result.IsSuccess || !modified) return result;
+
+                token.ThrowIfCancellationRequested();
+                if (ValidateScope(document, validationScope, token) is { } validationProblem)
+                    return ProcessResult.Fail(validationProblem);
+
+                SaveRootElements(document);
+                token.ThrowIfCancellationRequested();
+                document.Save();
+            }
+
+            token.ThrowIfCancellationRequested();
+            afterTempSaved?.Invoke(tempPath);
+
+            if (ValidateSavedPackage(tempPath, validationScope, token) is { } packageProblem)
+                return ProcessResult.Fail(packageProblem);
+
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                // 同目录、同卷；禁止 File.Replace 失败后悄悄退化成普通复制覆盖。
+                File.Replace(tempPath, fullPath, destinationBackupFileName: null);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException or NotSupportedException)
+            {
+                return ProcessResult.Fail($"保存后的原子替换失败，原文件保持不变：{ex.Message}");
+            }
+
+            committed = true;
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (OpenXmlPackageException ex)
+        {
+            return ProcessResult.Fail($"无法打开 OOXML 文档：{ex.Message}");
+        }
+        catch (FileFormatException ex)
+        {
+            return ProcessResult.Fail($"文件格式错误：{ex.Message}");
+        }
+        catch (InvalidDataException ex)
+        {
+            return ProcessResult.Fail($"文件已损坏：{ex.Message}");
+        }
+        catch (IOException ex)
+        {
+            return ProcessResult.Fail($"OpenXML 处理失败，原文件保持不变：{ex.Message}");
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return ProcessResult.Fail($"文件没有读写权限：{ex.Message}");
+        }
+        finally
+        {
+            if (!committed) TryDelete(tempPath);
+        }
+    }
+
+    /// <summary>只读访问：提取图片等只读操作不进入保存/校验流程。</summary>
+    public static ProcessResult Read(
+        string path,
+        Func<WordprocessingDocument, ProcessResult> body,
         CancellationToken token)
     {
         if (Preflight(path) is { } problem) return problem;
 
         try
         {
-            // 关键：关闭 AutoSave。OpenXML SDK 默认 AutoSave=true，即使这里校验失败或
-            // 取消/异常提前退出，document 释放时也会把内存里的修改写回文件，破坏“失败即回滚”。
-            var openSettings = new OpenSettings { AutoSave = false };
-            using var document = WordprocessingDocument.Open(path, isEditable: true, openSettings);
+            using var document = WordprocessingDocument.Open(path, false, new OpenSettings { AutoSave = false });
             token.ThrowIfCancellationRequested();
-            var (result, modified) = body(document);
-            if (!result.IsSuccess || !modified) return result;
-
-            token.ThrowIfCancellationRequested();
-            // 只校验本次会改写的正文主部件：个别引擎（实测 WPS 另存的 .docx）生成的 styles.xml
-            // 本身就不符合架构，整包校验会误杀本来能正常改写/打开的文档。
-            var mainDocument = document.MainDocumentPart?.Document;
-            var errors = mainDocument is null
-                ? new List<ValidationErrorInfo>()
-                : new OpenXmlValidator(FileFormatVersions.Office2019).Validate(mainDocument).Take(5).ToList();
-            if (errors.Count > 0)
-            {
-                var detail = string.Join("；", errors.Select(e =>
-                    $"{(e.Part is null ? string.Empty : e.Part.Uri + "：")}{e.Description}"));
-                return ProcessResult.Fail("生成的文档未通过 OpenXML 校验：" + detail);
-            }
-
-            // 修改的是 DOM，需要先把各部件根元素写回部件流，再保存整个包
-            document.MainDocumentPart?.Document?.Save();
-            document.ExtendedFilePropertiesPart?.Properties?.Save();
-            document.Save();
-            return result;
+            return body(document);
         }
         catch (OperationCanceledException)
         {
@@ -89,6 +185,72 @@ internal static class OpenXmlSupport
         catch (UnauthorizedAccessException)
         {
             return ProcessResult.Fail("文件没有读写权限");
+        }
+    }
+
+    private static string? ValidateScope(WordprocessingDocument document, OpenXmlValidationScope scope, CancellationToken token)
+    {
+        var validator = new OpenXmlValidator(FileFormatVersions.Office2019);
+        var errors = new List<ValidationErrorInfo>();
+
+        if ((scope & OpenXmlValidationScope.MainDocument) != 0)
+        {
+            var mainDocument = document.MainDocumentPart?.Document;
+            if (mainDocument is null) return "文档缺少正文主部件";
+            errors.AddRange(validator.Validate(mainDocument, token));
+        }
+        if ((scope & OpenXmlValidationScope.CoreProperties) != 0 && document.CoreFilePropertiesPart is { } core)
+            errors.AddRange(validator.Validate(core, token));
+        if ((scope & OpenXmlValidationScope.ExtendedProperties) != 0 && document.ExtendedFilePropertiesPart is { } extended)
+            errors.AddRange(validator.Validate(extended, token));
+        if ((scope & OpenXmlValidationScope.CustomProperties) != 0 && document.CustomFilePropertiesPart is { } custom)
+            errors.AddRange(validator.Validate(custom, token));
+
+        if (errors.Count == 0) return null;
+        var detail = string.Join("；", errors.Take(5).Select(e =>
+            $"{(e.Part is null ? string.Empty : e.Part.Uri + "：")}{e.Description}"));
+        return "生成的文档未通过 OpenXML 校验：" + detail;
+    }
+
+    private static string? ValidateSavedPackage(string tempPath, OpenXmlValidationScope scope, CancellationToken token)
+    {
+        try
+        {
+            using var document = WordprocessingDocument.Open(tempPath, false, new OpenSettings { AutoSave = false });
+            token.ThrowIfCancellationRequested();
+
+            // 自定义属性是整部件删除；保存后重新打开必须确认部件及其包关系已经消失。
+            if ((scope & OpenXmlValidationScope.CustomProperties) != 0 && document.CustomFilePropertiesPart is not null)
+                return "保存后的文档结构校验失败：自定义属性部件未能完全删除";
+
+            return ValidateScope(document, scope, token);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is OpenXmlPackageException or FileFormatException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            return "保存后的文档结构校验失败，原文件保持不变：" + ex.Message;
+        }
+    }
+
+    private static void SaveRootElements(WordprocessingDocument document)
+    {
+        document.MainDocumentPart?.Document?.Save();
+        document.ExtendedFilePropertiesPart?.Properties?.Save();
+        document.CustomFilePropertiesPart?.Properties?.Save();
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // 清理临时文件失败不应掩盖真正的处理结果
         }
     }
 }

@@ -1,6 +1,10 @@
+using System.Text;
+using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Validation;
 using DocumentFormat.OpenXml.Wordprocessing;
 using DocBatchMaster.Core;
+using DocBatchMaster.Core.Interfaces;
 using DocBatchMaster.Engines.Processors.OpenXml;
 using DocBatchMaster.Tests.Support;
 
@@ -52,5 +56,55 @@ public sealed class OpenXmlAtomicityTests
         }, cts.Token));
 
         Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task WpsLikeHistoricalStylesErrorDoesNotBlockMainDocumentReplace()
+    {
+        using var folder = new TempFolder().Create();
+        var path = MakeDocx(folder);
+        using (var document = WordprocessingDocument.Open(path, true, new OpenSettings { AutoSave = false }))
+        {
+            var styles = document.MainDocumentPart!.AddNewPart<StyleDefinitionsPart>();
+            styles.FeedData(new MemoryStream(Encoding.UTF8.GetBytes(
+                "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:unknownHistoricalElement/></w:styles>")));
+            document.Save();
+        }
+
+        using (var document = WordprocessingDocument.Open(path, false))
+            Assert.NotEmpty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(document));
+
+        var result = await ((IFileProcessor)new OpenXmlFastReplaceProcessor()).ExecuteAsync(
+            new OpenXmlReplaceOptions { FindText = "ALPHA", ReplaceText = "BETA" },
+            new FileContext
+            {
+                OriginalPath = path,
+                WorkingPath = path,
+                OutputDirectory = folder.FullPath,
+            },
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Equal("BETA_TOKEN 原始内容", OpenXmlTestDocs.BodyText(path));
+    }
+
+    [Fact]
+    public void FailureAfterTempFileSaveLeavesOriginalAndNoTempFile()
+    {
+        using var folder = new TempFolder().Create();
+        var path = MakeDocx(folder);
+        var before = File.ReadAllBytes(path);
+
+        var result = OpenXmlSupport.Edit(path, document =>
+        {
+            var body = document.MainDocumentPart!.Document!.Body!;
+            body.Append(new Paragraph(new Run(new Text("partial"))));
+            return (ProcessResult.Ok("modified"), true);
+        }, OpenXmlValidationScope.MainDocument, CancellationToken.None, _ => throw new IOException("simulated commit failure"));
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("原文件保持不变", result.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.DoesNotContain(Directory.EnumerateFiles(folder.FullPath), f => f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
     }
 }

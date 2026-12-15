@@ -14,15 +14,23 @@ public static class FileCollector
         string? excludedDirectory = null)
     {
         var wanted = new HashSet<string>(allowedExtensions, StringComparer.OrdinalIgnoreCase);
-        var excluded = excludedDirectory is null ? null : PathNormalizer.Normalize(excludedDirectory).TrimEnd('\\') + "\\";
+        ResolvedPath? excluded = null;
+        if (excludedDirectory is not null)
+        {
+            if (!PathIdentity.TryResolveOutputRoot(excludedDirectory, out excluded, out var excludedError))
+                throw new IOException("无法确认输出目录的真实位置：" + excludedError);
+        }
+
         var sources = new List<(string Source, string Relative)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         void Add(string source, string relative)
         {
             var full = PathNormalizer.Normalize(source);
-            if (!seen.Add(full)) return;                                                                 // 同一个文件只收一次
-            if (excluded is not null && full.StartsWith(excluded, StringComparison.OrdinalIgnoreCase)) return;
+            if (!PathIdentity.TryResolveExisting(full, out var resolved, out var resolveError))
+                throw new IOException("无法确认文件真实位置：" + resolveError);
+            if (!seen.Add(resolved.PhysicalPath)) return;                                               // 同一个文件只收一次（含别名）
+            if (excluded is not null && PathIdentity.IsSameOrInside(resolved.PhysicalPath, excluded.PhysicalPath)) return;
             if (!wanted.Contains(Path.GetExtension(full))) return;
             if (Path.GetFileName(full).StartsWith("~$", StringComparison.Ordinal)) return;              // 引擎打开文档时生成的锁文件
             sources.Add((full, relative));

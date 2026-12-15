@@ -1,6 +1,8 @@
 using System.Text;
+using System.IO.Compression;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
 using DocBatchMaster.Core;
 using DocBatchMaster.Core.Interfaces;
 using DocBatchMaster.Engines.Processors.OpenXml;
@@ -114,6 +116,27 @@ public sealed class OpenXmlExtractAndMetadataTests
 
         Assert.False(result.IsSuccess);
         Assert.Contains("非法字符", result.Message);
+    }
+
+    [Fact]
+    public async Task ExtractImages_IsReadOnlyAndDoesNotValidateOrSaveMainDocument()
+    {
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "invalid-body.docx");
+        OpenXmlTestDocs.Create(path, d =>
+        {
+            OpenXmlTestDocs.AddParagraph(d, "正文");
+            d.MainDocumentPart!.Document!.Body!.Append(new Text("invalid child at body level"));
+            var png = d.MainDocumentPart.AddImagePart(ImagePartType.Png);
+            using var stream = png.GetStream(FileMode.Create, FileAccess.Write);
+            stream.Write(PngBytes);
+        });
+
+        var result = await ((IFileProcessor)ExtractProcessor).ExecuteAsync(
+            new ExtractImagesOptions(), Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Contains("已提取 1 张图片", result.Message);
     }
 
     // ---------- 清理隐私元数据 ----------
@@ -238,5 +261,49 @@ public sealed class OpenXmlExtractAndMetadataTests
         Assert.Equal("Alice", document.PackageProperties.Creator);
         Assert.NotNull(document.CustomFilePropertiesPart);
         Assert.DoesNotContain("ACME", document.ExtendedFilePropertiesPart?.Properties?.OuterXml ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task CleanMetadata_InvalidExtendedPropertiesAreRejectedAndOriginalIsUnchanged()
+    {
+        using var folder = new TempFolder().Create();
+        var path = CreateMetadataDoc(folder);
+        using (var document = WordprocessingDocument.Open(path, true, new OpenSettings { AutoSave = false }))
+        {
+            document.ExtendedFilePropertiesPart!.Properties!.AppendChild(
+                new OpenXmlUnknownElement("x", "Bogus", "urn:invalid"));
+            document.ExtendedFilePropertiesPart.Properties.Save();
+            document.Save();
+        }
+        var before = File.ReadAllBytes(path);
+
+        var result = await ((IFileProcessor)CleanProcessor).ExecuteAsync(
+            new CleanMetadataOptions { ClearCoreProperties = false, ClearAppProperties = true, RemoveCustomProperties = false },
+            Context(path), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("未通过 OpenXML 校验", result.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.DoesNotContain(Directory.EnumerateFiles(folder.FullPath), f => f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task CleanMetadata_RemovesCustomPropertiesRelationship()
+    {
+        using var folder = new TempFolder().Create();
+        var path = CreateMetadataDoc(folder);
+
+        var result = await ((IFileProcessor)CleanProcessor).ExecuteAsync(
+            new CleanMetadataOptions(), Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        using (var document = WordprocessingDocument.Open(path, false))
+            Assert.Null(document.CustomFilePropertiesPart);
+        using var zip = ZipFile.OpenRead(path);
+        Assert.DoesNotContain(zip.Entries, e => e.FullName.EndsWith("custom.xml", StringComparison.OrdinalIgnoreCase));
+        var rels = zip.GetEntry("_rels/.rels");
+        Assert.NotNull(rels);
+        using var reader = new StreamReader(rels!.Open());
+        Assert.DoesNotContain("custom-properties", reader.ReadToEnd(), StringComparison.OrdinalIgnoreCase);
     }
 }

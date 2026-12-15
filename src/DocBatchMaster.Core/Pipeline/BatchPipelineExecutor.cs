@@ -29,10 +29,7 @@ public sealed class BatchPipelineExecutor
     /// </summary>
     public static string? Validate(IReadOnlyList<BatchInput> inputs, string outputRootDir)
     {
-        var root = PathNormalizer.Normalize(outputRootDir).TrimEnd('\\') + "\\";
-        return inputs.Any(i => PathNormalizer.Normalize(i.SourcePath).StartsWith(root, StringComparison.OrdinalIgnoreCase))
-            ? "输出目录不能是源文件所在的目录或它的上级目录，否则会覆盖原文件。请换一个输出目录。"
-            : null;
+        return PathIdentity.ValidateOutputIsolation(outputRootDir, inputs.Select(i => i.SourcePath));
     }
 
     /// <remarks>
@@ -58,9 +55,19 @@ public sealed class BatchPipelineExecutor
         for (var i = 0; i < inputs.Count; i++)
         {
             var input = inputs[i];
-            var result = token.IsCancellationRequested
-                ? new FileBatchResult(input, FileOutcome.Cancelled, "已取消，未处理", null)
-                : await ProcessOneAsync(input, steps, outputRoot, token).ConfigureAwait(false);
+            FileBatchResult result;
+            if (token.IsCancellationRequested)
+            {
+                result = new FileBatchResult(input, FileOutcome.Cancelled, "已取消，未处理", null);
+            }
+            else
+            {
+                // 文件复制前再查一次物理路径：防止批次开始后输出目录被换成指向源目录的 Junction。
+                var liveProblem = PathIdentity.ValidateOutputIsolation(outputRoot, [input.SourcePath]);
+                result = liveProblem is not null
+                    ? new FileBatchResult(input, FileOutcome.Failed, "输出目录安全校验失败：" + liveProblem, null)
+                    : await ProcessOneAsync(input, steps, outputRoot, token).ConfigureAwait(false);
+            }
             results.Add(result);
             progress?.Report(new BatchProgress(i + 1, inputs.Count, result));
         }

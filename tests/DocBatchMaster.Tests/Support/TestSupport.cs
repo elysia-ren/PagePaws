@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using DocBatchMaster.Core;
 using DocBatchMaster.Core.Interfaces;
 using DocBatchMaster.Core.Pipeline;
@@ -31,6 +32,49 @@ internal sealed class TempFolder : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(FullPath, recursive: true); } catch { /* 临时目录清不掉不影响测试结论 */ }
+    }
+}
+
+/// <summary>测试用目录联接（Junction）。不依赖管理员权限，必须显式删除，避免清理时误删目标目录。</summary>
+internal static class TestJunction
+{
+    public static void Create(string linkPath, string targetPath)
+    {
+        var psi = new ProcessStartInfo("cmd.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.Arguments = $"/c mklink /J \"{linkPath}\" \"{targetPath}\"";
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException("无法启动 cmd.exe");
+        var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        if (process.ExitCode != 0 || !Directory.Exists(linkPath))
+            throw new InvalidOperationException("无法创建 Junction：" + output);
+    }
+
+    public static void Delete(string linkPath)
+    {
+        if (!Directory.Exists(linkPath)) return;
+        try
+        {
+            Directory.Delete(linkPath, recursive: false);
+        }
+        catch
+        {
+            var psi = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            psi.Arguments = $"/c rmdir \"{linkPath}\"";
+            using var process = Process.Start(psi);
+            process?.WaitForExit();
+        }
     }
 }
 

@@ -37,13 +37,13 @@ public sealed class OpenXmlExtractImagesProcessor : FileProcessorBase<ExtractIma
         if (suffix.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return Task.FromResult(ProcessResult.Fail("图片文件夹后缀不能包含文件名非法字符"));
 
-        return Task.FromResult(OpenXmlSupport.Edit(context.WorkingPath, document =>
+        return Task.FromResult(OpenXmlSupport.Read(context.WorkingPath, document =>
         {
             var imageParts = GetAllImageParts(document)
                 .OrderBy(p => p.Uri.ToString(), StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (imageParts.Count == 0)
-                return (ProcessResult.Ok("未找到图片，文件未改动", context.WorkingPath), false);
+                return ProcessResult.Ok("未找到图片，文件未改动", context.WorkingPath);
 
             var baseName = Path.GetFileNameWithoutExtension(context.WorkingPath);
             var folder = Path.Combine(context.OutputDirectory, baseName + suffix);
@@ -96,7 +96,7 @@ public sealed class OpenXmlExtractImagesProcessor : FileProcessorBase<ExtractIma
             File.WriteAllText(manifestPath, manifest.ToString(), Utf8WithBom);
 
             var message = $"已提取 {extracted} 张图片到 {Path.GetFileName(folder)}（清单：{Path.GetFileName(manifestPath)}）";
-            return (ProcessResult.Ok(message, context.WorkingPath), false);
+            return ProcessResult.Ok(message, context.WorkingPath);
         }, token));
     }
 

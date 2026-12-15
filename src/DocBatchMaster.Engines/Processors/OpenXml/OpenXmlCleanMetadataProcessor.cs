@@ -38,6 +38,11 @@ public sealed class OpenXmlCleanMetadataProcessor : FileProcessorBase<CleanMetad
         if (!options.ClearCoreProperties && !options.ClearAppProperties && !options.RemoveCustomProperties)
             return Task.FromResult(ProcessResult.Fail("至少勾选一项需要清理的内容"));
 
+        var validationScope = OpenXmlValidationScope.None;
+        if (options.ClearCoreProperties) validationScope |= OpenXmlValidationScope.CoreProperties;
+        if (options.ClearAppProperties) validationScope |= OpenXmlValidationScope.ExtendedProperties;
+        if (options.RemoveCustomProperties) validationScope |= OpenXmlValidationScope.CustomProperties;
+
         return Task.FromResult(OpenXmlSupport.Edit(context.WorkingPath, document =>
         {
             var changed = 0;
@@ -61,7 +66,7 @@ public sealed class OpenXmlCleanMetadataProcessor : FileProcessorBase<CleanMetad
             return changed == 0
                 ? (ProcessResult.Ok("未发现可清理的隐私元数据，文件未改动", context.WorkingPath), false)
                 : (ProcessResult.Ok($"已清理 {changed} 项隐私元数据", context.WorkingPath), true);
-        }, token));
+        }, validationScope, token));
     }
 
     private static int ClearCoreProperties(WordprocessingDocument document)

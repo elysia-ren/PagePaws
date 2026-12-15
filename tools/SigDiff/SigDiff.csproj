@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 开发期的小工具：比对两份互操作程序集的接口成员签名和枚举值。不加入解决方案，不参与主程序构建。 -->
+  <PropertyGroup>
+    <!-- 覆盖 Directory.Build.props：用到的元数据 API 在 .NET 11 里和 .NET 10 略有不同 -->
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>SigDiff</AssemblyName>
+    <RootNamespace>SigDiff</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

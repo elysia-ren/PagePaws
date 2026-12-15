@@ -1,0 +1,25 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:opts="clr-namespace:DocBatchMaster.Engines.Processors.DocEngine;assembly=DocBatchMaster.Engines">
+    <!--
+      参数模板：每个处理器的参数类型写一个 DataTemplate（DataType 指向参数类型），
+      步骤卡片里的 ContentControl 会按运行时类型自动套用，不需要在代码里注册表单。
+      启动时 App 会校验：处理器参数类型找不到模板 → 日志里留警告。
+    -->
+
+    <DataTemplate DataType="{x:Type opts:ReplaceOptions}">
+        <StackPanel>
+            <TextBlock Text="查找内容" FontSize="12" Foreground="#6B7280" />
+            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+            <TextBlock Text="替换为（留空即删除）" FontSize="12" Foreground="#6B7280" />
+            <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+            <CheckBox Content="区分大小写" IsChecked="{Binding MatchCase}" Margin="0,0,0,4" />
+            <CheckBox Content="全字匹配" IsChecked="{Binding MatchWholeWord}" />
+        </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type opts:ToPdfOptions}">
+        <TextBlock Text="将文档导出为 PDF（与文档同名，不含批注和修订标记）。"
+                   Foreground="#6B7280" FontSize="12" TextWrapping="Wrap" />
+    </DataTemplate>
+</ResourceDictionary>

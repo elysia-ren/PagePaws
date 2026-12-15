@@ -1,0 +1,60 @@
+namespace DocBatchMaster.Core.Files;
+
+/// <summary>把拖进来的文件和文件夹整理成批次输入。</summary>
+public static class FileCollector
+{
+    private static readonly EnumerationOptions ScanOptions = new() { RecurseSubdirectories = true, IgnoreInaccessible = true };
+
+    /// <param name="droppedPaths">用户拖入或选择的路径，文件和文件夹都行。</param>
+    /// <param name="allowedExtensions">要收的扩展名。</param>
+    /// <param name="excludedDirectory">输出目录。落在里面的文件不收，避免把上一次的产物再处理一遍。</param>
+    public static IReadOnlyList<BatchInput> Collect(
+        IEnumerable<string> droppedPaths,
+        IReadOnlySet<string> allowedExtensions,
+        string? excludedDirectory = null)
+    {
+        var wanted = new HashSet<string>(allowedExtensions, StringComparer.OrdinalIgnoreCase);
+        var excluded = excludedDirectory is null ? null : PathNormalizer.Normalize(excludedDirectory).TrimEnd('\\') + "\\";
+        var sources = new List<(string Source, string Relative)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void Add(string source, string relative)
+        {
+            var full = PathNormalizer.Normalize(source);
+            if (!seen.Add(full)) return;                                                                 // 同一个文件只收一次
+            if (excluded is not null && full.StartsWith(excluded, StringComparison.OrdinalIgnoreCase)) return;
+            if (!wanted.Contains(Path.GetExtension(full))) return;
+            if (Path.GetFileName(full).StartsWith("~$", StringComparison.Ordinal)) return;              // 引擎打开文档时生成的锁文件
+            sources.Add((full, relative));
+        }
+
+        foreach (var path in droppedPaths)
+        {
+            if (File.Exists(path))
+            {
+                Add(path, Path.GetFileName(path));
+            }
+            else if (Directory.Exists(path))
+            {
+                var root = PathNormalizer.Normalize(path);
+                foreach (var file in Directory.EnumerateFiles(root, "*", ScanOptions))
+                    Add(file, Path.GetRelativePath(root, file));     // 保留子目录结构
+            }
+        }
+
+        // 不同目录下的同名文件，输出相对路径必须唯一：自动加序号
+        var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<BatchInput>(sources.Count);
+        foreach (var (source, relative) in sources)
+        {
+            var candidate = relative;
+            for (var n = 2; !taken.Add(candidate); n++)
+            {
+                var directory = Path.GetDirectoryName(relative) ?? "";
+                candidate = Path.Combine(directory, $"{Path.GetFileNameWithoutExtension(relative)}_{n}{Path.GetExtension(relative)}");
+            }
+            result.Add(new BatchInput(source, candidate));
+        }
+        return result;
+    }
+}

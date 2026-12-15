@@ -1,0 +1,198 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using DocBatchMaster.Core;
+using DocBatchMaster.Core.Files;
+using DocBatchMaster.Core.Interfaces;
+using DocBatchMaster.Core.Pipeline;
+using DocBatchMaster.Engines.Processors.DocEngine;
+using DocBatchMaster.Tests.Support;
+
+namespace DocBatchMaster.Tests.Engines;
+
+/// <summary>
+/// 真实引擎下的处理器集成测试：x64 通道打到微软 Word，x86 通道打到 WPS Writer。
+/// 引擎不可用时直接返回（视为跳过）。
+/// </summary>
+[Collection("Engine")]
+public sealed class ProcessorIntegrationTests(EngineTestFixture engine)
+{
+    private static FileContext Context(string workingPath) => new()
+    {
+        OriginalPath = workingPath,
+        WorkingPath = workingPath,
+        OutputDirectory = Path.GetDirectoryName(workingPath)!,
+    };
+
+    private static ReplaceOptions Replace(string find = "ALPHA_", string replace = "BETA_")
+        => new() { FindText = find, ReplaceText = replace };
+
+    private static string Sha256(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+
+    /// <summary>把 docx 包里指定部件的 XML 标签剥掉后拼起来，检查实际文字（不受 run 拆分影响）。</summary>
+    private static string PackageText(string docx, Func<string, bool> predicate)
+    {
+        using var archive = ZipFile.OpenRead(docx);
+        var builder = new StringBuilder();
+        foreach (var entry in archive.Entries.Where(e => predicate(e.FullName)))
+        {
+            using var reader = new StreamReader(entry.Open());
+            var xml = reader.ReadToEnd();
+            builder.Append(Regex.Replace(xml, "<[^>]+>", string.Empty));
+        }
+        return builder.ToString();
+    }
+
+    private static string DocumentText(string docx) => PackageText(docx, n => n.Equals("word/document.xml", StringComparison.OrdinalIgnoreCase));
+    private static string HeaderText(string docx) => PackageText(docx, n => n.StartsWith("word/header", StringComparison.OrdinalIgnoreCase));
+    private static string FootnotesText(string docx) => PackageText(docx, n => n.StartsWith("word/footnotes", StringComparison.OrdinalIgnoreCase));
+
+    [Fact]
+    public async Task DeepReplace_CoversBodyHeaderTextBoxesShapesFootnotesAndOddEvenHeaders()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        foreach (var name in new[] { "basic.docx", "headerbox.docx", "group.docx", "group_wps.docx", "footnotes.docx", "evenodd.docx" })
+        {
+            var working = RepoFixtures.Copy(name, folder.Folder(Path.GetFileNameWithoutExtension(name)));
+            var result = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(Replace(), Context(working), CancellationToken.None);
+            Assert.True(result.IsSuccess, $"{name}: {result.Message}");
+        }
+
+        var basic = Path.Combine(folder.Folder("basic"), "basic.docx");
+        Assert.Contains("BETA_BODY_TOKEN", DocumentText(basic));
+        Assert.DoesNotContain("ALPHA_", DocumentText(basic));
+
+        var headerBox = Path.Combine(folder.Folder("headerbox"), "headerbox.docx");
+        Assert.Contains("BETA_HBOX_TOKEN", HeaderText(headerBox));
+
+        var group = Path.Combine(folder.Folder("group"), "group.docx");
+        var groupText = DocumentText(group);
+        Assert.Contains("BETA_GROUP_TOKEN", groupText);
+        Assert.Contains("BETA_CANVAS_TOKEN", groupText);
+
+        // WPS 造的组合形状（真正走 GroupItems 递归）
+        var groupedByWps = Path.Combine(folder.Folder("group_wps"), "group_wps.docx");
+        Assert.Contains("BETA_GROUP_TOKEN", DocumentText(groupedByWps));
+
+        var footnotes = Path.Combine(folder.Folder("footnotes"), "footnotes.docx");
+        Assert.Contains("BETA_FNOTE_TOKEN", FootnotesText(footnotes));
+
+        var evenOdd = Path.Combine(folder.Folder("evenodd"), "evenodd.docx");
+        var headers = HeaderText(evenOdd);
+        Assert.Contains("BETA_ODD_TOKEN", headers);
+        Assert.Contains("BETA_EVEN_TOKEN", headers);
+    }
+
+    [Fact]
+    public async Task DeepReplace_LeavesTheFileUntouchedWhenNothingMatches()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var working = RepoFixtures.Copy("basic.docx", folder.Folder("src"));
+        var before = Sha256(working);
+
+        var result = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(Replace("绝不存在的文本", "x"), Context(working), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Contains("未找到", result.Message);
+        Assert.Equal(before, Sha256(working));
+    }
+
+    [Fact]
+    public async Task ProtectedOrCorruptFilesFailWithAClearReasonWithoutHangingTheEngine()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+
+        var encrypted = RepoFixtures.Copy("encrypted.docx", folder.Folder("enc"));
+        var protectedResult = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(Replace(), Context(encrypted), CancellationToken.None);
+        Assert.False(protectedResult.IsSuccess);
+        Assert.Contains("密码", protectedResult.Message);
+
+        var corrupt = RepoFixtures.Copy("corrupt.docx", folder.Folder("bad"));
+        var corruptResult = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(Replace(), Context(corrupt), CancellationToken.None);
+        Assert.False(corruptResult.IsSuccess);
+        Assert.Contains("损坏", corruptResult.Message);
+
+        var pdfResult = await ((IFileProcessor)engine.ToPdf).ExecuteAsync(new ToPdfOptions(), Context(corrupt), CancellationToken.None);
+        Assert.False(pdfResult.IsSuccess);
+        Assert.Contains("损坏", pdfResult.Message);
+    }
+
+    [Fact]
+    public async Task ToPdf_ExportsAPdfFile()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var working = RepoFixtures.Copy("basic.docx", folder.Folder("src"));
+
+        var result = await ((IFileProcessor)engine.ToPdf).ExecuteAsync(new ToPdfOptions(), Context(working), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.NotNull(result.OutputFilePath);
+        Assert.EndsWith(".pdf", result.OutputFilePath, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(result.OutputFilePath));
+        var bytes = File.ReadAllBytes(result.OutputFilePath!);
+        Assert.True(bytes.Length > 1000);
+        Assert.Equal("%PDF", Encoding.ASCII.GetString(bytes, 0, 4));
+    }
+
+    /// <summary>M2.7 首次冒烟：100 个混合文档走完整流水线（深度替换 + 转 PDF）。按计划只在 x64/Word 单通道跑。</summary>
+    [Fact]
+    public async Task FullBatchOf100MixedDocumentsKeepsOriginalFilesAndProducesReplacementsAndPdfs()
+    {
+        if (!engine.Available || IntPtr.Size != 8) return;
+
+        using var folder = new TempFolder().Create();
+        var sourceDir = folder.Folder("输入");
+        var outputDir = folder.Folder("输出");
+        var samples = new[] { "basic.docx", "headerbox.docx", "group.docx", "footnotes.docx", "evenodd.docx" };
+        var hashes = new Dictionary<string, string>();
+
+        for (var i = 0; i < 100; i++)
+        {
+            var sample = samples[i % samples.Length];
+            var sub = i % 2 == 0 ? "组一" : "组二";
+            var directory = Path.Combine(sourceDir, sub);
+            Directory.CreateDirectory(directory);
+            var destination = Path.Combine(directory, $"doc_{i:000}_{Path.GetFileNameWithoutExtension(sample)}.docx");
+            File.Copy(Path.Combine(RepoFixtures.IntegrationDirectory, sample), destination);
+            hashes[destination] = Sha256(destination);
+        }
+
+        var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".doc", ".docx", ".docm", ".rtf" };
+        var inputs = FileCollector.Collect([sourceDir], allowed, excludedDirectory: outputDir);
+        Assert.Equal(100, inputs.Count);
+
+        PipelineStep[] steps =
+        [
+            new(engine.DeepReplace, Replace()),
+            new(engine.ToPdf, new ToPdfOptions()),
+        ];
+
+        var summary = await new BatchPipelineExecutor().ExecuteBatchAsync(inputs, steps, outputDir, null, CancellationToken.None);
+
+        Assert.False(summary.WasCancelled);
+        Assert.Equal(100, summary.CountOf(FileOutcome.Success));
+        foreach (var result in summary.Results)
+        {
+            Assert.NotNull(result.FinalPath);
+            Assert.EndsWith(".pdf", result.FinalPath, StringComparison.OrdinalIgnoreCase);
+            Assert.True(File.Exists(result.FinalPath));
+            Assert.Equal("%PDF", Encoding.ASCII.GetString(File.ReadAllBytes(result.FinalPath!), 0, 4));
+        }
+
+        Assert.Equal(100, Directory.GetFiles(outputDir, "*.pdf", SearchOption.AllDirectories).Length);
+
+        foreach (var (path, hash) in hashes)
+        {
+            Assert.Equal(hash, Sha256(path));      // 原文件一个字节都没变
+        }
+    }
+}

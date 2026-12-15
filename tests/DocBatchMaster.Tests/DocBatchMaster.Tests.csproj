@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <!--
+      不固定位数：引擎集成测试要两种位数各跑一遍——64 位测试宿主调到的是 64 位视图里的引擎，
+      32 位测试宿主调到的是 32 位视图里的引擎。用 dotnet test -a x64 / -a x86 切换。
+    -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="6.0.4" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DocBatchMaster.Core\DocBatchMaster.Core.csproj" />
+    <ProjectReference Include="..\..\src\DocBatchMaster.Engines\DocBatchMaster.Engines.csproj" />
+  </ItemGroup>
+
+</Project>

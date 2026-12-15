@@ -1,0 +1,46 @@
+# 全能文档批处理工具箱（DocBatchMaster）
+
+Windows 桌面程序：把 Word 文档或文件夹拖进来，勾选处理步骤，一次跑完，**原文件永不被修改**。
+
+当前进度：**M0–M2 已完成**——引擎实测（Word + WPS 各 10/10）、界面骨架、深度查找替换、批量转 PDF、输出目录守卫、处理报告、崩溃日志、100 文件冒烟。
+
+## 功能
+
+- **全文档深度查找替换**：正文、页眉页脚、脚注尾注、批注、文本框（含页眉页脚里的、组合形状里的、画布里的），保留原格式；未命中不保存；修订模式有提示。
+- **批量转 PDF**：输出不含批注和修订标记的打印版 PDF，与文档同名。
+- **安全保护**：先复制到输出目录再处理；输出目录不能是源目录或它的上级；`~$` 锁文件、输出目录里的旧产物自动过滤；不同目录同名文件自动加序号；加密/损坏/改后缀的文件提前识别并给出原因。
+- **处理报告**：CSV（UTF-8 BOM）写到输出目录 `_报告` 子目录。
+- **日志**：`%LocalAppData%\DocBatchMaster\logs`；设置保存在 `%LocalAppData%\DocBatchMaster\settings.json`。
+
+## 环境
+
+- Windows，.NET SDK 11（目标框架 `net10.0-windows`）
+- 文档引擎：Microsoft Word（64 位，当前第一步界面进程内可达）或 WPS Writer（32 位视图；需第二步 EngineHost 接入主界面）
+
+## 构建与测试
+
+```powershell
+dotnet build DocBatchMaster.slnx
+dotnet test tests/DocBatchMaster.Tests -a x64   # 单元测试 + 微软 Word 集成测试 + 100 文件冒烟
+dotnet test tests/DocBatchMaster.Tests -a x86   # 单元测试 + WPS Writer 集成测试
+```
+
+两条测试通道都会真实启动后台引擎（隐藏窗口）；跑 x86 那一条前建议先保存并关闭自己打开的 WPS 文档。
+
+## 引擎实测工具
+
+```powershell
+dotnet build tools/EngineProbe -p:PlatformTarget=x64 -p:RuntimeIdentifier=win-x64 -t:Rebuild
+dotnet build tools/EngineProbe -p:PlatformTarget=x86 -p:RuntimeIdentifier=win-x86 -t:Rebuild
+tools/EngineProbe/bin/Debug/net10.0-windows/win-x64/EngineProbe.exe <工作目录>
+tools/EngineProbe/bin/Debug/net10.0-windows/win-x86/EngineProbe.exe <工作目录>
+```
+
+`--prepare` 只造样本后退出；`--reuse <目录>` 直接使用已有样本（可做跨引擎对照）。实测结果见 [docs/引擎兼容性记录.md](docs/引擎兼容性记录.md)，原始日志在 `tests/fixtures/probe-*.log`。
+
+## 文档
+
+- [开发方案.md](开发方案.md)：设计决策、技术选型、安全清单、风险
+- [开发计划.md](开发计划.md)：里程碑与任务状态
+- [docs/引擎兼容性记录.md](docs/引擎兼容性记录.md)：类型层比对、COM 注册、运行时实测记录
+- [归档/](归档/)：过时版本的方案与计划

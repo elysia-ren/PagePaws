@@ -1,0 +1,380 @@
+这就来啦！为了让你今天打开 Visual Studio 2022 就能直接跑出一个带现代感界面、支持拖拽文件/文件夹、自动防损坏备份、带实时进度条的完整可运行雏形，我把最核心的 调度器 (BatchPipelineExecutor) 和 WPF 主界面 (MainWindow) 代码一次性给你配齐。
+
+第一步：在 VS2022 中建项目并安装两个 NuGet 包
+
+1. 新建一个 WPF 应用程序（框架选 .NET 8.0），命名 DocBatchMaster.UI（为了让你第一天最快跑通，我们先把 Core/Engines/UI 的文件放在同一个项目不同文件夹里，跑通后再拆分也很快）。
+2. 右键项目 -> 管理 NuGet 程序包，搜索并安装这两个包：
+	• CommunityToolkit.Mvvm（微软官方 MVVM 库）
+	• WPF-UI（现代 Win11 风格界面库）
+
+第二步：核心流水线调度器 (BatchPipelineExecutor.cs)
+
+新建一个 Services 文件夹，创建 BatchPipelineExecutor.cs。它负责自动复制副本（绝不毁坏原文件）、串联多个处理器、以及向界面汇报进度：
+csharp
+using System.IO;
+using DocBatchMaster.Core.Interfaces;
+using DocBatchMaster.Core.Models;
+
+namespace DocBatchMaster.Core.Pipeline;
+
+// 单个流水线步骤（包含选中的处理器 + 对应的参数配置）
+public record PipelineStep(IFileProcessor Processor, object Options);
+
+// 进度汇报模型
+public record BatchProgress(int CurrentIndex, int TotalCount, string FileName, string StatusMessage, bool IsSuccess);
+
+public class BatchPipelineExecutor
+{
+    /// <summary>
+    /// 执行批处理流水线
+    /// </summary>
+    public async Task ExecuteBatchAsync(
+        IReadOnlyList<string> inputFiles,
+        IReadOnlyList<PipelineStep> steps,
+        string outputRootDir,
+        IProgress<BatchProgress> progress,
+        CancellationToken token)
+    {
+        if (!Directory.Exists(outputRootDir))
+            Directory.CreateDirectory(outputRootDir);
+
+        for (int i = 0; i < inputFiles.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+
+            string originalFile = inputFiles[i];
+            string fileName = Path.GetFileName(originalFile);
+
+            try
+            {
+                // 1. 安全沙盒机制：先把原文件复制到输出目录，后续所有修改都在副本上进行
+                string workingFile = Path.Combine(outputRootDir, fileName);
+                File.Copy(originalFile, workingFile, overwrite: true);
+
+                var context = new FileContext
+                {
+                    OriginalPath = originalFile,
+                    WorkingPath = workingFile,
+                    OutputDirectory = outputRootDir
+                };
+
+                bool allStepsSuccess = true;
+                string lastMessage = "处理完成";
+
+                // 2. 按顺序流转执行用户勾选的每一个功能步骤
+                foreach (var step in steps)
+                {
+                    string ext = Path.GetExtension(context.WorkingPath).ToLowerInvariant();
+                    if (!step.Processor.SupportedExtensions.Contains(ext))
+                    {
+                        lastMessage = $"跳过不支持的格式 ({ext})";
+                        continue;
+                    }
+
+                    var result = await step.Processor.ExecuteAsync(context, step.Options, token);
+                    if (!result.IsSuccess)
+                    {
+                        allStepsSuccess = false;
+                        lastMessage = result.Message;
+                        break; // 某一步失败则中断当前文件的后续步骤
+                    }
+
+                    // 如果某一步生成了新文件（例如 Word 转成了 PDF），更新 WorkingPath 供下一步使用
+                    if (!string.IsNullOrEmpty(result.OutputFilePath))
+                    {
+                        context.WorkingPath = result.OutputFilePath;
+                    }
+                    lastMessage = result.Message;
+                }
+
+                progress.Report(new BatchProgress(i + 1, inputFiles.Count, fileName, lastMessage, allStepsSuccess));
+            }
+            catch (Exception ex)
+            {
+                progress.Report(new BatchProgress(i + 1, inputFiles.Count, fileName, $"异常: {ex.Message}", false));
+            }
+        }
+    }
+}
+
+请谨慎使用此类代码。
+
+第三步：主界面布局 (MainWindow.xaml)
+
+打开项目自带的 MainWindow.xaml，把里面的内容全部替换成下面的代码。这里使用了 WPF-UI 的现代卡片布局，左侧是支持拖拽的文件列表，右侧是功能参数与执行进度区：
+xml
+<ui:FluentWindow x:Class="DocBatchMaster.UI.MainWindow"
+        xmlns="http://microsoft.com"
+        xmlns:x="http://microsoft.com"
+        xmlns:ui="http://lepo.co"
+        Title="全能文档批处理工具箱 v1.0" Height="650" Width="1000"
+        WindowStartupLocation="CenterScreen"
+        ExtendsContentIntoTitleBar="True">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- 顶部现代标题栏 -->
+        <ui:TitleBar Title="全能文档批处理工具箱 (1+3 双引擎架构)" Grid.Row="0" />
+
+        <!-- 主体工作区：左右分栏 -->
+        <Grid Grid.Row="1" Margin="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.2*"/>
+                <ColumnDefinition Width="16"/>
+                <ColumnDefinition Width="1*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- 左侧：文件拖拽与列表区 -->
+            <ui:Card Grid.Column="0" VerticalAlignment="Stretch" VerticalContentAlignment="Stretch"
+                     AllowDrop="True" Drop="FileList_Drop" DragOver="FileList_DragOver">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <ui:TextBlock Text="待处理文件列表" FontTypography="Subtitle" VerticalAlignment="Center"/>
+                        <ui:Button Content="清空列表" Appearance="Secondary" Margin="12,0,0,0" Command="{Binding ClearFilesCommand}"/>
+                    </StackPanel>
+
+                    <!-- 文件列表 -->
+                    <ListBox Grid.Row="1" ItemsSource="{Binding FileList}" Background="Transparent" BorderThickness="1" BorderBrush="#33888888">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Status}" Margin="10,0,0,0" Foreground="#0078D4"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!-- 拖拽提示水印 -->
+                    <TextBlock Grid.Row="1" Text="将 Word 文件或文件夹直接拖拽到这里" 
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="Gray" IsHitTestVisible="False">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding FileList.Count}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <TextBlock Grid.Row="2" Text="{Binding FileCountText}" Margin="0,8,0,0" Foreground="Gray"/>
+                </Grid>
+            </ui:Card>
+
+            <!-- 右侧：任务配置与执行区 -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- 卡片1：功能配置（演示：全死角查找替换） -->
+                <ui:Card Grid.Row="0" Margin="0,0,0,12">
+                    <StackPanel>
+                        <ui:TextBlock Text="步骤配置：全文档深度查找替换" FontTypography="Subtitle" Margin="0,0,0,12"/>
+                        
+                        <TextBlock Text="查找内容（支持正文/页眉页脚/文本框）：" Margin="0,0,0,4"/>
+                        <ui:TextBox PlaceholderText="输入要查找的旧文本..." Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12"/>
+
+                        <TextBlock Text="替换为：" Margin="0,0,0,4"/>
+                        <ui:TextBox PlaceholderText="输入新文本（留空则表示批量删除）..." Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}"/>
+                    </StackPanel>
+                </ui:Card>
+
+                <!-- 卡片2：输出设置与运行日志 -->
+                <ui:Card Grid.Row="1" Margin="0,0,0,12" VerticalAlignment="Stretch" VerticalContentAlignment="Stretch">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Text="输出文件夹（默认在原目录生成 Output 文件夹）：" Margin="0,0,0,4"/>
+                        <ui:TextBox Grid.Row="1" Text="{Binding OutputDirectory}" Margin="0,0,0,12"/>
+
+                        <TextBox Grid.Row="2" Text="{Binding LogText}" IsReadOnly="True" TextWrapping="Wrap" 
+                                 VerticalScrollBarVisibility="Auto" Background="#11888888" BorderThickness="0" Padding="8"/>
+                    </Grid>
+                </ui:Card>
+
+                <!-- 底部：进度条与开始按钮 -->
+                <StackPanel Grid.Row="2">
+                    <ProgressBar Value="{Binding ProgressValue}" Maximum="100" Height="8" Margin="0,0,0,12"/>
+                    <ui:Button Content="开始批量处理" Appearance="Primary" HorizontalAlignment="Stretch" Height="42" FontSize="15"
+                               Command="{Binding StartBatchCommand}" IsEnabled="{Binding IsNotRunning}"/>
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</ui:FluentWindow>
+
+请谨慎使用此类代码。
+
+第四步：界面交互与 ViewModel (MainWindow.xaml.cs)
+
+打开 MainWindow.xaml.cs，替换成以下代码（这里为了方便演示，把 ViewModel 也写在同文件里，直接串联了前面写的 WordComHost 和 WordDeepReplaceProcessor）：
+csharp
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using DocBatchMaster.Core.Pipeline;
+using DocBatchMaster.Engines.Engines;
+using Wpf.Ui.Controls;
+
+namespace DocBatchMaster.UI;
+
+public partial class MainWindow : FluentWindow
+{
+    public MainViewModel ViewModel { get; } = new();
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        DataContext = ViewModel;
+        Closed += (_, _) => ViewModel.Cleanup(); // 关闭窗口时彻底释放 Word 进程
+    }
+
+    private void FileList_DragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void FileList_Drop(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] droppedPaths)
+        {
+            ViewModel.AddFilesFromPaths(droppedPaths);
+        }
+    }
+}
+
+public class FileItemViewModel : ObservableObject
+{
+    public string FullPath { get; set; } = string.Empty;
+    public string FileName => Path.GetFileName(FullPath);
+    
+    private string _status = "等待处理";
+    public string Status { get => _status; set => SetProperty(ref _status, value); }
+}
+
+public partial class MainViewModel : ObservableObject
+{
+    private readonly WordComHost _wordHost = new();
+    private readonly BatchPipelineExecutor _executor = new();
+
+    public ObservableCollection<FileItemViewModel> FileList { get; } = new();
+
+    [ObservableProperty] private string _findText = string.Empty;
+    [ObservableProperty] private string _replaceText = string.Empty;
+    [ObservableProperty] private string _outputDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Desktop), "DocBatch_Output");
+    [ObservableProperty] private string _logText = "就绪。请将 .doc 或 .docx 文件拖拽到左侧列表。\n";
+    [ObservableProperty] private double _progressValue = 0;
+    [ObservableProperty] private bool _isNotRunning = true;
+
+    public string FileCountText => $"共 {FileList.Count} 个文件";
+
+    public void AddFilesFromPaths(string[] paths)
+    {
+        var validExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".doc", ".docx" };
+        foreach (var path in paths)
+        {
+            if (File.Exists(path) && validExts.Contains(Path.GetExtension(path)))
+            {
+                AddSingleFile(path);
+            }
+            else if (Directory.Exists(path))
+            {
+                // 自动递归扫描拖入文件夹里的所有 Word 文档
+                foreach (var file in Directory.EnumerateFiles(path, "*.*", SearchOption.AllDirectories))
+                {
+                    if (validExts.Contains(Path.GetExtension(file)))
+                        AddSingleFile(file);
+                }
+            }
+        }
+        OnPropertyChanged(nameof(FileCountText));
+    }
+
+    private void AddSingleFile(string filePath)
+    {
+        if (FileList.All(f => !f.FullPath.Equals(filePath, StringComparison.OrdinalIgnoreCase)))
+        {
+            FileList.Add(new FileItemViewModel { FullPath = filePath });
+        }
+    }
+
+    [RelayCommand]
+    private void ClearFiles()
+    {
+        FileList.Clear();
+        ProgressValue = 0;
+        OnPropertyChanged(nameof(FileCountText));
+    }
+
+    [RelayCommand]
+    private async Task StartBatchAsync()
+    {
+        if (FileList.Count == 0 || string.IsNullOrEmpty(FindText))
+        {
+            LogText += "⚠️ 请先添加文件并输入要查找的内容！\n";
+            return;
+        }
+
+        IsNotRunning = false;
+        ProgressValue = 0;
+        LogText += $"🚀 开始批量处理 {FileList.Count} 个文件...\n";
+
+        var processor = new WordDeepReplaceProcessor(_wordHost);
+        var options = new ReplaceOptions { FindText = FindText, ReplaceText = ReplaceText };
+        var steps = new List<PipelineStep> { new(processor, options) };
+        var files = FileList.Select(f => f.FullPath).ToList();
+
+        var progress = new Progress<BatchProgress>(p =>
+        {
+            ProgressValue = (double)p.CurrentIndex / p.TotalCount * 100;
+            var item = FileList.FirstOrDefault(f => f.FileName == p.FileName);
+            if (item != null) item.Status = p.IsSuccess ? "✅ 完成" : "❌ 失败";
+            LogText += $"[{p.CurrentIndex}/{p.TotalCount}] {p.FileName} -> {p.StatusMessage}\n";
+        });
+
+        await _executor.ExecuteBatchAsync(files, steps, OutputDirectory, progress, CancellationToken.None);
+
+        LogText += $"🎉 全部处理完毕！文件已安全保存至：{OutputDirectory}\n";
+        IsNotRunning = true;
+    }
+
+    public void Cleanup() => _wordHost.Dispose();
+}
+
+请谨慎使用此类代码。
+
+第五步：最后别忘了引入 Office COM 引用！
+
+在 VS2022 右侧的 解决方案资源管理器 里：
+1. 右键你的项目 -> 添加 -> COM 引用。
+2. 在搜索框输入 Word，勾选 Microsoft Word 16.0 Object Library（版本号可能因你电脑装的 Office 不同而异，选带 Word Object Library 的那个），点确定。
+3. 在 App.xaml 里加上 WPF-UI 的资源字典（按照 WPF-UI 官方入门文档 复制两行 <ui:ThemesDictionary /> 和 <ui:ControlsDictionary /> 即可）。
+按 F5 运行，你就拥有了一个支持递归拖拽文件夹、Win11 现代磨砂风格、后台自动拉起 Word 处理页眉页脚文本框、且关闭软件零进程残留的桌面软件雏形了！
+照着这个骨架跑起来后，你想先添加哪几个高频新功能模块（比如：批量转 PDF、路线 3 的 OpenXML 极速提取文档高清原图、还是把右侧配置区改造成支持动态勾选多个步骤的流水线面板）？我可以继续为你写对应模块的代码。

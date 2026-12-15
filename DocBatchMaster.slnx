@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DocBatchMaster.Core/DocBatchMaster.Core.csproj" />
+    <Project Path="src/DocBatchMaster.Engines/DocBatchMaster.Engines.csproj" />
+    <Project Path="src/DocBatchMaster.UI/DocBatchMaster.UI.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DocBatchMaster.Tests/DocBatchMaster.Tests.csproj" />
+  </Folder>
+</Solution>

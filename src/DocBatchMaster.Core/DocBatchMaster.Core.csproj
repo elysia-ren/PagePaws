@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="PlatformTarget;RuntimeIdentifier">
+
+  <!--
+    Core/Engines 是位数无关的库：测试和探测工具用 -a x64 / -a x86 切换宿主位数时，
+    引用项目不应该跟着变成 x64/x86 目标（否则会出现 CS8012：引用程序集面向另一个处理器，
+    而且两个位数的构建会抢同一个输出目录）。
+  -->
+  <PropertyGroup>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <RuntimeIdentifier />
+  </PropertyGroup>
+
+</Project>

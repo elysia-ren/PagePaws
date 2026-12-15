@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="PlatformTarget;RuntimeIdentifier">
+
+  <!-- 位数无关：哪个位数的宿主进程加载它，COM 就按那个进程的位数激活（见 Core 的说明）。 -->
+  <PropertyGroup>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <RuntimeIdentifier />
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DocBatchMaster.Core\DocBatchMaster.Core.csproj" />
+  </ItemGroup>
+
+  <!--
+    文档引擎的编译期类型，来自 WPS 自带的 "Word" 类型库（office6\wpsapi.dll）及其依赖的两个类型库。
+    接口 ID 与微软 Word 对象模型一致，所以同一份代码运行时既能绑定 WPS，也能绑定 Microsoft Word。
+
+    为什么要这样引用，而不是在项目里写 <COMReference>：
+      dotnet build 自带的 MSBuild 不支持解析 COM 引用（MSB4803），只有 Visual Studio 自带的 MSBuild 支持。
+      所以把互操作程序集生成一次（tools\New-Interop.ps1），当成普通 DLL 放在 lib\interop\ 里引用。
+      EmbedInteropTypes=true 表示类型会嵌进本程序集，输出目录和发布包里不会带这三个 DLL。
+
+    WPS 大版本更新后重新跑一次 tools\New-Interop.ps1 即可（见《开发方案》§6.0、风险 R9）。
+  -->
+  <ItemGroup>
+    <Reference Include="Interop.Word">
+      <HintPath>..\..\lib\interop\Interop.Word.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Interop.Office">
+      <HintPath>..\..\lib\interop\Interop.Office.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Interop.VBIDE">
+      <HintPath>..\..\lib\interop\Interop.VBIDE.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- 只用来查引擎进程的命令行（识别"是我们通过 COM 启动的实例，还是用户自己打开的窗口"）。MIT 许可，仅 Windows。 -->
+  <ItemGroup>
+    <PackageReference Include="System.Management" Version="11.0.1" />
+  </ItemGroup>
+
+  <!-- 引擎实测工具（tools/EngineProbe）要经 EngineHandle 拿到引擎实例做运行时检查 -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="EngineProbe" />
+  </ItemGroup>
+
+</Project>

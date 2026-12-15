@@ -1,0 +1,242 @@
+using DocBatchMaster.Core;
+using DocBatchMaster.Core.Files;
+using DocBatchMaster.Core.Pipeline;
+using DocBatchMaster.Tests.Support;
+
+namespace DocBatchMaster.Tests.Core;
+
+public sealed class BatchPipelineExecutorTests
+{
+    private static readonly HashSet<string> WordDocs = new(StringComparer.OrdinalIgnoreCase) { ".doc", ".docx" };
+
+    private static Task<BatchSummary> Run(
+        TempFolder folder, PipelineStep[] steps, string[]? sources = null,
+        IProgress<BatchProgress>? progress = null, CancellationToken token = default)
+    {
+        var output = folder.Folder("Output");
+        var inputs = FileCollector.Collect(sources ?? [folder.FullPath], WordDocs, excludedDirectory: output);
+        return new BatchPipelineExecutor().ExecuteBatchAsync(inputs, steps, output, progress, token);
+    }
+
+    private static PipelineStep Step(FakeProcessor processor) => new(processor, new FakeOptions());
+
+    private static FakeProcessor Ok(string id = "t.ok") => new(id, _ => ProcessResult.Ok("done"));
+
+    // ---- 沙盒：原文件永不被改 ----
+
+    [Fact]
+    public async Task CopiesTheSourceIntoTheOutputFolderAndHandsTheCopyToTheProcessor()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("a.docx", "原文");
+        var processor = Ok();
+
+        var summary = await Run(folder, [Step(processor)], [source]);
+
+        var result = Assert.Single(summary.Results);
+        Assert.Equal(FileOutcome.Success, result.Outcome);
+        Assert.Equal("原文", await File.ReadAllTextAsync(source));                         // 原文件没被碰
+        Assert.NotEqual(Path.GetFullPath(source), result.FinalPath);
+        Assert.Equal(result.FinalPath, Assert.Single(processor.SeenWorkingPaths));          // 处理器拿到的是副本
+        Assert.StartsWith(folder.Folder("Output"), result.FinalPath, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task RefusesToRunWhenTheOutputFolderIsTheSourceFolderOrAboveIt()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("a.docx");
+        var nested = folder.File("parent/inner/b.docx");
+        var executor = new BatchPipelineExecutor();
+        var noSteps = Array.Empty<PipelineStep>();
+
+        // 输出目录 = 源目录
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteBatchAsync(FileCollector.Collect([source], WordDocs), noSteps, folder.FullPath, null, CancellationToken.None));
+
+        // 输出目录 = 源目录的上级
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            executor.ExecuteBatchAsync(FileCollector.Collect([nested], WordDocs), noSteps, folder.Folder("parent"), null, CancellationToken.None));
+
+        Assert.Equal("content", await File.ReadAllTextAsync(source));
+        Assert.Equal("content", await File.ReadAllTextAsync(nested));
+    }
+
+    [Fact]
+    public async Task AcceptsAnOutputSubfolderInsideTheSourceFolder()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+
+        var summary = await Run(folder, [Step(Ok())]);
+
+        Assert.Equal(FileOutcome.Success, Assert.Single(summary.Results).Outcome);
+        Assert.True(File.Exists(Path.Combine(folder.Folder("Output"), "a.docx")));
+    }
+
+    [Fact]
+    public async Task RebuildsTheRelativeFolderStructureInTheOutput()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("子目录/b.docx");
+        var output = folder.Folder("Output");
+
+        var inputs = FileCollector.Collect([folder.FullPath], WordDocs, excludedDirectory: output);
+        await new BatchPipelineExecutor().ExecuteBatchAsync(inputs, [Step(Ok())], output, null, CancellationToken.None);
+
+        Assert.True(File.Exists(Path.Combine(output, "子目录", "b.docx")));
+    }
+
+    // ---- 跳过与失败 ----
+
+    [Fact]
+    public async Task ReportsSkippedWhenNoStepAppliesToTheFile()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        var pdfOnly = new FakeProcessor("t.pdf_only", _ => ProcessResult.Ok("x"), [".pdf"]);
+
+        var summary = await Run(folder, [Step(pdfOnly)]);
+
+        var result = Assert.Single(summary.Results);
+        Assert.Equal(FileOutcome.Skipped, result.Outcome);
+        Assert.Equal(0, pdfOnly.Calls);
+        Assert.Equal(1, summary.CountOf(FileOutcome.Skipped));
+        Assert.Equal(0, summary.CountOf(FileOutcome.Success));
+    }
+
+    [Fact]
+    public async Task CountsAStepThatSkippedButStillReportsSuccess()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        var pdfOnly = new FakeProcessor("t.pdf_only", _ => ProcessResult.Ok("x"), [".pdf"]);
+
+        var summary = await Run(folder, [Step(Ok()), Step(pdfOnly)]);
+
+        var result = Assert.Single(summary.Results);
+        Assert.Equal(FileOutcome.Success, result.Outcome);
+        Assert.Contains("跳过 1 步", result.Message);
+    }
+
+    [Fact]
+    public async Task StopsTheRemainingStepsAfterAFailureAndKeepsTheIntermediateFile()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        var failing = new FakeProcessor("t.fail", _ => ProcessResult.Fail("文档受密码保护"));
+        var later = Ok("t.later");
+
+        var summary = await Run(folder, [Step(failing), Step(later)]);
+
+        var result = Assert.Single(summary.Results);
+        Assert.Equal(FileOutcome.Failed, result.Outcome);
+        Assert.Contains("t.fail", result.Message);
+        Assert.Contains("文档受密码保护", result.Message);
+        Assert.Equal(0, later.Calls);
+        Assert.True(File.Exists(result.FinalPath));         // 已经复制出来的副本留在输出目录里
+    }
+
+    [Fact]
+    public async Task TurnsAnExceptionInsideAStepIntoAFailure()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        var broken = new FakeProcessor("t.broken", _ => throw new InvalidOperationException("引擎崩溃"));
+
+        var result = Assert.Single((await Run(folder, [Step(broken)])).Results);
+
+        Assert.Equal(FileOutcome.Failed, result.Outcome);
+        Assert.Contains("引擎崩溃", result.Message);
+    }
+
+    [Fact]
+    public async Task ALockedSourceFailsAloneAndTheBatchCarriesOn()
+    {
+        using var folder = new TempFolder().Create();
+        var locked = folder.File("locked.docx");
+        folder.File("ok.docx");
+        using var hold = new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var summary = await Run(folder, [Step(Ok())]);
+
+        var lockedResult = summary.Results.Single(r => Path.GetFileName(r.Input.SourcePath) == "locked.docx");
+        var okResult = summary.Results.Single(r => Path.GetFileName(r.Input.SourcePath) == "ok.docx");
+        Assert.Equal(FileOutcome.Failed, lockedResult.Outcome);
+        Assert.Contains("被占用", lockedResult.Message);
+        Assert.Equal(FileOutcome.Success, okResult.Outcome);
+    }
+
+    // ---- 串联 ----
+
+    [Fact]
+    public async Task FeedsTheOutputOfOneStepIntoTheNext()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        string? produced = null;
+        var export = new FakeProcessor("t.export", ctx =>
+        {
+            produced = Path.ChangeExtension(ctx.WorkingPath, ".pdf");
+            File.WriteAllText(produced, "pdf");
+            return ProcessResult.Ok("exported", produced);
+        });
+        var after = new FakeProcessor("t.after", _ => ProcessResult.Ok("x"));
+
+        var summary = await Run(folder, [Step(export), Step(after)]);
+
+        Assert.Equal(produced, Assert.Single(after.SeenWorkingPaths));
+        Assert.Equal(produced, Assert.Single(summary.Results).FinalPath);
+    }
+
+    // ---- 取消 ----
+
+    [Fact]
+    public async Task MarksEverythingCancelledWhenTheTokenIsAlreadyCancelled()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        folder.File("b.docx");
+        var processor = Ok();
+
+        var summary = await Run(folder, [Step(processor)], progress: null, token: new CancellationToken(canceled: true));
+
+        Assert.True(summary.WasCancelled);
+        Assert.Equal(2, summary.CountOf(FileOutcome.Cancelled));
+        Assert.Equal(0, processor.Calls);
+        Assert.Empty(Directory.GetFiles(folder.Folder("Output"), "*", SearchOption.AllDirectories));    // 连副本都没建
+    }
+
+    [Fact]
+    public async Task CancelsTheRestOfTheBatchWhenAStepIsCancelledMidway()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        folder.File("b.docx");
+        using var cts = new CancellationTokenSource();
+        var cancelling = new FakeProcessor("t.slow", _ => { cts.Cancel(); throw new OperationCanceledException(cts.Token); });
+
+        var summary = await Run(folder, [Step(cancelling)], token: cts.Token);
+
+        Assert.True(summary.WasCancelled);
+        Assert.Equal(2, summary.CountOf(FileOutcome.Cancelled));
+        Assert.Equal(0, summary.CountOf(FileOutcome.Failed));
+    }
+
+    // ---- 进度 ----
+
+    [Fact]
+    public async Task ReportsProgressOncePerFileInOrder()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        folder.File("b.docx");
+        folder.File("c.docx");
+        var progress = new RecordingProgress();
+
+        await Run(folder, [Step(Ok())], progress: progress);
+
+        Assert.Equal(new[] { 1, 2, 3 }, progress.Items.Select(p => p.CurrentIndex).ToArray());
+        Assert.All(progress.Items, p => Assert.Equal(3, p.TotalCount));
+    }
+}

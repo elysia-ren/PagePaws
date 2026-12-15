@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    引擎实测工具（开发计划 M1.2，风险 R1/R2/R5/R6 的运行时检查）。
+    不加入解决方案；用 -p:PlatformTarget/-p:RuntimeIdentifier 分别构建 x64（→微软 Word）和 x86（→WPS）两个版本：
+      dotnet build tools/EngineProbe -p:PlatformTarget=x64 -p:RuntimeIdentifier=win-x64 -t:Rebuild
+      dotnet build tools/EngineProbe -p:PlatformTarget=x86 -p:RuntimeIdentifier=win-x86 -t:Rebuild
+    切换位数时必须加 -t:Rebuild（或先清理 bin/obj）：Engines 的中间输出按平台共用，增量构建会把
+    x86 的 Engines.dll 留在 x64 输出里，运行时表现为找不到程序集 / 体系结构不兼容。
+    运行：EngineProbe.exe [reuse] [prepare] [工作目录]，结果打印到 stdout。
+      prepare 开关：只用当前引擎造一份样本后退出（x64 造的样本可给 x86 带 reuse 开关做跨引擎测试）
+      reuse 开关：不造样本，直接使用工作目录里已有的样本
+    走生产路径（WordComHost），全部 COM 操作经由 EngineHandle，用 dynamic 访问以规避嵌入式互操作类型的编译期身份问题。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>EngineProbe</AssemblyName>
+    <RootNamespace>EngineProbe</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\DocBatchMaster.Engines\DocBatchMaster.Engines.csproj" />
+  </ItemGroup>
+
+  <!--
+    与 Engines 引用同一套互操作程序集（同为嵌入）：Engines 暴露的 EngineHandle.App 的参数类型是
+    嵌入的 Word.Application，探针这边没有同一来源的引用就解析不了（CS1748）。
+  -->
+  <ItemGroup>
+    <Reference Include="Interop.Word">
+      <HintPath>..\..\lib\interop\Interop.Word.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Interop.Office">
+      <HintPath>..\..\lib\interop\Interop.Office.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Interop.VBIDE">
+      <HintPath>..\..\lib\interop\Interop.VBIDE.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,141 @@
+using DocBatchMaster.Core.Files;
+using DocBatchMaster.Core.Interfaces;
+
+namespace DocBatchMaster.Core.Pipeline;
+
+/// <summary>流水线里的一步：选了哪个处理器，以及它的参数。</summary>
+public sealed record PipelineStep(IFileProcessor Processor, object Options);
+
+/// <summary>一个文件的最终结果。<see cref="FinalPath"/> 是最后一步产出的文件；失败时是已经产生的中间文件。</summary>
+public sealed record FileBatchResult(BatchInput Input, FileOutcome Outcome, string Message, string? FinalPath);
+
+/// <summary>实时进度。每处理完一个文件汇报一次。</summary>
+public sealed record BatchProgress(int CurrentIndex, int TotalCount, FileBatchResult Result);
+
+public sealed record BatchSummary(IReadOnlyList<FileBatchResult> Results, bool WasCancelled)
+{
+    public int CountOf(FileOutcome outcome) => Results.Count(r => r.Outcome == outcome);
+}
+
+/// <summary>
+/// 批处理流水线调度器：把每个文件复制到输出目录，然后依次执行各步骤。
+/// 所有结果都通过返回值交代，不向界面抛异常（开始前的守卫除外）。
+/// </summary>
+public sealed class BatchPipelineExecutor
+{
+    /// <summary>
+    /// 开始前的沙盒守卫：输出目录不能是源文件所在目录或它的上级目录，否则副本就是原文件。
+    /// 返回 null 表示没有问题。
+    /// </summary>
+    public static string? Validate(IReadOnlyList<BatchInput> inputs, string outputRootDir)
+    {
+        var root = PathNormalizer.Normalize(outputRootDir).TrimEnd('\\') + "\\";
+        return inputs.Any(i => PathNormalizer.Normalize(i.SourcePath).StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            ? "输出目录不能是源文件所在的目录或它的上级目录，否则会覆盖原文件。请换一个输出目录。"
+            : null;
+    }
+
+    /// <remarks>
+    /// 约定：某一步失败时，该文件后面的步骤不再执行，已产生的中间文件保留在输出目录里，结果状态是 Failed。
+    /// 被跳过（Skipped）和成功是两种状态。
+    /// </remarks>
+    public async Task<BatchSummary> ExecuteBatchAsync(
+        IReadOnlyList<BatchInput> inputs,
+        IReadOnlyList<PipelineStep> steps,
+        string outputRootDir,
+        IProgress<BatchProgress>? progress,
+        CancellationToken token)
+    {
+        var results = new List<FileBatchResult>(inputs.Count);
+        if (inputs.Count == 0) return new BatchSummary(results, false);
+
+        // 界面会提前调用 Validate 给出友好提示；这里是最后一道保险
+        if (Validate(inputs, outputRootDir) is { } problem) throw new InvalidOperationException(problem);
+
+        var outputRoot = Path.GetFullPath(outputRootDir);
+        Directory.CreateDirectory(outputRoot);
+
+        for (var i = 0; i < inputs.Count; i++)
+        {
+            var input = inputs[i];
+            var result = token.IsCancellationRequested
+                ? new FileBatchResult(input, FileOutcome.Cancelled, "已取消，未处理", null)
+                : await ProcessOneAsync(input, steps, outputRoot, token).ConfigureAwait(false);
+            results.Add(result);
+            progress?.Report(new BatchProgress(i + 1, inputs.Count, result));
+        }
+        return new BatchSummary(results, token.IsCancellationRequested);
+    }
+
+    private static async Task<FileBatchResult> ProcessOneAsync(
+        BatchInput input,
+        IReadOnlyList<PipelineStep> steps,
+        string outputRoot,
+        CancellationToken token)
+    {
+        string? workingPath = null;
+        try
+        {
+            workingPath = Path.GetFullPath(Path.Combine(outputRoot, input.RelativePath));
+            Directory.CreateDirectory(Path.GetDirectoryName(workingPath)!);
+            File.Copy(input.SourcePath, workingPath, overwrite: true);      // 从这一刻起只动副本
+
+            var context = new FileContext
+            {
+                OriginalPath = input.SourcePath,
+                WorkingPath = workingPath,
+                OutputDirectory = Path.GetDirectoryName(workingPath)!,
+            };
+
+            var done = 0;
+            var skipped = 0;
+            foreach (var step in steps)
+            {
+                if (token.IsCancellationRequested) break;
+
+                var extension = Path.GetExtension(context.WorkingPath).ToLowerInvariant();
+                if (!step.Processor.SupportedExtensions.Contains(extension))      // 例：上一步已转成 PDF，本步只认 Word
+                {
+                    skipped++;
+                    continue;
+                }
+
+                var result = await step.Processor.ExecuteAsync(step.Options, context, token).ConfigureAwait(false);
+                if (!result.IsSuccess)
+                {
+                    return new FileBatchResult(input, FileOutcome.Failed, $"「{step.Processor.Name}」失败：{result.Message}", workingPath);
+                }
+
+                if (result.IsSkipped)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                done++;
+                if (!string.IsNullOrEmpty(result.OutputFilePath) && File.Exists(result.OutputFilePath))
+                {
+                    context.WorkingPath = result.OutputFilePath;                  // 上一步的产物交给下一步
+                }
+            }
+
+            if (token.IsCancellationRequested)
+                return new FileBatchResult(input, FileOutcome.Cancelled, "已取消", workingPath);
+
+            if (done == 0)
+                return new FileBatchResult(input, FileOutcome.Skipped, "没有适用于该文件的步骤", workingPath);
+
+            var note = skipped > 0 ? $"，跳过 {skipped} 步" : string.Empty;
+            return new FileBatchResult(input, FileOutcome.Success, $"完成 {done} 步{note}", context.WorkingPath);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var reason = ex is IOException ? "文件无法读取或被占用" : ex.Message;
+            return new FileBatchResult(input, FileOutcome.Failed, reason, workingPath);
+        }
+        catch (OperationCanceledException)
+        {
+            return new FileBatchResult(input, FileOutcome.Cancelled, "已取消", workingPath);
+        }
+    }
+}

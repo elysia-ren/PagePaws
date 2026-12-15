@@ -1,0 +1,37 @@
+ARCH=x86 WORKDIR=C:\Users\Elysia\AppData\Local\Temp\dbm-final-x86-self
+PROBE 64位视图=C:\Program Files\Microsoft Office\Root\Office16\WINWORD.EXE /Automation
+PROBE 32位视图=C:\Users\Elysia\AppData\Local\Kingsoft\WPSOFF~1\1210~1.296\office6\wps.exe /Automation
+PRE    自动化进程=；后台进程=wps.exe#14640, wps.exe#40908
+[C1] PASS ( 1540 ms) 激活 | product=WPS Writer version=12.0 宿主认领pid=47012 新增自动化进程=[wps.exe#47012, wps.exe#18684]
+[C3] PASS (  137 ms) DisplayAlerts/ScreenUpdating/AutomationSecurity | DisplayAlerts=ok; ScreenUpdating=ok; AutomationSecurity=ok
+[造样本] 正在用引擎生成测试文档…
+[造样本] basic.docx 完成
+[造样本] headerbox.docx 完成
+[造样本] 组合成功（强类型 + 修改绕排）
+[造样本] group.docx 完成
+[造样本] footnotes.docx 完成
+[造样本] evenodd.docx 完成
+[造样本] encrypted.docx 完成
+[造样本] revisions.docx 完成
+[C4] PASS (  108 ms) 加密文档（哨兵密码防弹窗） | 错误密码被拒 hresult=0x80004004 msg=文档打开失败。；正确密码可打开
+[替换] 形状(Type=17, Name=TextBox 1) Execute=True
+[替换] 形状(Type=17, Name=GRP_TWO) Execute=True
+[C5] PASS (  847 ms) 替换覆盖（正文/页眉文本框/组合形状/脚注/奇偶页眉） | basic=覆盖; headerbox=覆盖(强类型); group=覆盖(组合); footnotes=覆盖; evenodd=覆盖
+[C6] PASS (   75 ms) 修订文档 | 打开时修订数=1，修订仍开启；替换保存后修订数=1，替换生效
+[C7] PASS (  138 ms) 导出 PDF | 已生成 50,010 字节，耗时 136 ms
+[C8] PASS (  159 ms) 排版成员抽查 | ParagraphFormat=ok; Font.NameFarEast=ok(读回宋体); Table.Style=ok(String); AddTextEffect=ok; AddPicture=ok
+[C9] PASS (61476 ms) 损坏文档与自愈 | 损坏文档被拒 hresult=0x800706BE msg=远程过程调用失败。 (0x800706BE)；下一个文件正常
+[C10] PASS ( 7675 ms) 连续 50 文件批次 | 建 50 个 2833 ms，逐个处理 3643 ms；抽查 5 个全部正确；关闭宿主 343 ms；自动化进程残留=无残留；后台进程=wps.exe#14640, wps.exe#40908
+[C2] PASS (   46 ms) 进程模型 | pid 时间线：启动后 pid=47012 → 损坏文档后 pid=34076（引擎已自动重启） → 关闭宿主用时 343 ms；既有进程消失=[]（用户未开文档时应为空）
+
+==== 汇总 ====
+C1  PASS 激活 | product=WPS Writer version=12.0 宿主认领pid=47012 新增自动化进程=[wps.exe#47012, wps.exe#18684]
+C3  PASS DisplayAlerts/ScreenUpdating/AutomationSecurity | DisplayAlerts=ok; ScreenUpdating=ok; AutomationSecurity=ok
+C4  PASS 加密文档（哨兵密码防弹窗） | 错误密码被拒 hresult=0x80004004 msg=文档打开失败。；正确密码可打开
+C5  PASS 替换覆盖（正文/页眉文本框/组合形状/脚注/奇偶页眉） | basic=覆盖; headerbox=覆盖(强类型); group=覆盖(组合); footnotes=覆盖; evenodd=覆盖
+C6  PASS 修订文档 | 打开时修订数=1，修订仍开启；替换保存后修订数=1，替换生效
+C7  PASS 导出 PDF | 已生成 50,010 字节，耗时 136 ms
+C8  PASS 排版成员抽查 | ParagraphFormat=ok; Font.NameFarEast=ok(读回宋体); Table.Style=ok(String); AddTextEffect=ok; AddPicture=ok
+C9  PASS 损坏文档与自愈 | 损坏文档被拒 hresult=0x800706BE msg=远程过程调用失败。 (0x800706BE)；下一个文件正常
+C10 PASS 连续 50 文件批次 | 建 50 个 2833 ms，逐个处理 3643 ms；抽查 5 个全部正确；关闭宿主 343 ms；自动化进程残留=无残留；后台进程=wps.exe#14640, wps.exe#40908
+C2  PASS 进程模型 | pid 时间线：启动后 pid=47012 → 损坏文档后 pid=34076（引擎已自动重启） → 关闭宿主用时 343 ms；既有进程消失=[]（用户未开文档时应为空）

@@ -264,22 +264,18 @@ public sealed class OpenXmlExtractAndMetadataTests
     }
 
     [Fact]
-    public async Task CleanMetadata_InvalidExtendedPropertiesAreRejectedAndOriginalIsUnchanged()
+    public void NewExtendedPropertyErrorIsRejectedAndOriginalIsUnchanged()
     {
         using var folder = new TempFolder().Create();
         var path = CreateMetadataDoc(folder);
-        using (var document = WordprocessingDocument.Open(path, true, new OpenSettings { AutoSave = false }))
+        var before = File.ReadAllBytes(path);
+
+        var result = OpenXmlSupport.Edit(path, document =>
         {
             document.ExtendedFilePropertiesPart!.Properties!.AppendChild(
                 new OpenXmlUnknownElement("x", "Bogus", "urn:invalid"));
-            document.ExtendedFilePropertiesPart.Properties.Save();
-            document.Save();
-        }
-        var before = File.ReadAllBytes(path);
-
-        var result = await ((IFileProcessor)CleanProcessor).ExecuteAsync(
-            new CleanMetadataOptions { ClearCoreProperties = false, ClearAppProperties = true, RemoveCustomProperties = false },
-            Context(path), CancellationToken.None);
+            return (ProcessResult.Ok("modified"), true);
+        }, OpenXmlValidationScope.ExtendedProperties, CancellationToken.None);
 
         Assert.False(result.IsSuccess);
         Assert.Contains("未通过 OpenXML 校验", result.Message);

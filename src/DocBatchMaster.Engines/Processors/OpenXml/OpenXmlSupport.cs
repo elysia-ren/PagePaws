@@ -3,10 +3,14 @@ using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
 using DocBatchMaster.Core;
 using DocBatchMaster.Core.Files;
+using Serilog;
 
 namespace DocBatchMaster.Engines.Processors.OpenXml;
 
-/// <summary>按操作指定需要校验的部件，避免整包校验误杀 WPS 历史文档。</summary>
+/// <summary>
+/// 操作范围标记。整包校验以“编辑前后错误差异”为主；这里保留操作类型，
+/// 用于自定义属性整部件删除后的结构检查及诊断。
+/// </summary>
 [Flags]
 internal enum OpenXmlValidationScope
 {
@@ -18,7 +22,7 @@ internal enum OpenXmlValidationScope
 }
 
 /// <summary>
-/// OpenXML 路线（路线 3）的公共外壳：文件头预检、在临时副本上编辑、按操作校验、原子替换。
+/// OpenXML 路线（路线 3）的公共外壳：文件头预检、在临时副本上编辑、整包错误差异校验、原子替换。
 /// 只接受未加密的 .docx；加密/旧格式由调用方转用文档引擎步骤。
 /// 原文件（流水线中的工作副本）在成功替换前始终不被改写。
 /// </summary>
@@ -57,8 +61,10 @@ internal static class OpenXmlSupport
     }
 
     /// <summary>
-    /// 事务式编辑：原文件 → 同目录临时文件 → 在临时文件上编辑并校验 → 保存 →
-    /// 同卷 File.Replace 原子替换。任何一步失败都删除临时文件，原工作副本保持不变。
+    /// 事务式编辑：原文件 → 同目录临时文件 → 在临时文件上编辑 →
+    /// 整包错误差异校验 → 保存 → 同卷 File.Replace 原子替换。
+    /// 历史校验错误保留并记日志，只拦截编辑后新增的错误。
+    /// 任何一步失败都删除临时文件，原工作副本保持不变。
     /// afterTempSaved 仅供测试模拟保存后的提交失败，生产调用传 null。
     /// </summary>
     internal static ProcessResult Edit(
@@ -77,6 +83,10 @@ internal static class OpenXmlSupport
         try
         {
             File.Copy(fullPath, tempPath, overwrite: false);
+            // 只读源文件复制出的临时副本也会只读；临时文件必须可写才能编辑和清理。
+            var tempAttributes = File.GetAttributes(tempPath);
+            if ((tempAttributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(tempPath, tempAttributes & ~FileAttributes.ReadOnly);
 
             ProcessResult result;
             using (var document = WordprocessingDocument.Open(
@@ -90,18 +100,17 @@ internal static class OpenXmlSupport
                 if (!result.IsSuccess || !modified) return result;
 
                 token.ThrowIfCancellationRequested();
-                if (ValidateScope(document, validationScope, token) is { } validationProblem)
-                    return ProcessResult.Fail(validationProblem);
-
                 SaveRootElements(document);
                 token.ThrowIfCancellationRequested();
                 document.Save();
             }
 
             token.ThrowIfCancellationRequested();
+            // 原文件直到 File.Replace 之前都没有被改写，用它采集编辑前的历史校验错误。
+            var baselineErrors = CapturePackageErrors(fullPath, token);
             afterTempSaved?.Invoke(tempPath);
 
-            if (ValidateSavedPackage(tempPath, validationScope, token) is { } packageProblem)
+            if (ValidateSavedPackage(tempPath, validationScope, baselineErrors, token) is { } packageProblem)
                 return ProcessResult.Fail(packageProblem);
 
             token.ThrowIfCancellationRequested();
@@ -188,31 +197,21 @@ internal static class OpenXmlSupport
         }
     }
 
-    private static string? ValidateScope(WordprocessingDocument document, OpenXmlValidationScope scope, CancellationToken token)
+    private static List<ValidationErrorSnapshot> CapturePackageErrors(string path, CancellationToken token)
     {
-        var validator = new OpenXmlValidator(FileFormatVersions.Office2019);
-        var errors = new List<ValidationErrorInfo>();
-
-        if ((scope & OpenXmlValidationScope.MainDocument) != 0)
-        {
-            var mainDocument = document.MainDocumentPart?.Document;
-            if (mainDocument is null) return "文档缺少正文主部件";
-            errors.AddRange(validator.Validate(mainDocument, token));
-        }
-        if ((scope & OpenXmlValidationScope.CoreProperties) != 0 && document.CoreFilePropertiesPart is { } core)
-            errors.AddRange(validator.Validate(core, token));
-        if ((scope & OpenXmlValidationScope.ExtendedProperties) != 0 && document.ExtendedFilePropertiesPart is { } extended)
-            errors.AddRange(validator.Validate(extended, token));
-        if ((scope & OpenXmlValidationScope.CustomProperties) != 0 && document.CustomFilePropertiesPart is { } custom)
-            errors.AddRange(validator.Validate(custom, token));
-
-        if (errors.Count == 0) return null;
-        var detail = string.Join("；", errors.Take(5).Select(e =>
-            $"{(e.Part is null ? string.Empty : e.Part.Uri + "：")}{e.Description}"));
-        return "生成的文档未通过 OpenXML 校验：" + detail;
+        using var document = WordprocessingDocument.Open(path, false, new OpenSettings { AutoSave = false });
+        token.ThrowIfCancellationRequested();
+        return new OpenXmlValidator(FileFormatVersions.Office2019)
+            .Validate(document, token)
+            .Select(Snapshot)
+            .ToList();
     }
 
-    private static string? ValidateSavedPackage(string tempPath, OpenXmlValidationScope scope, CancellationToken token)
+    private static string? ValidateSavedPackage(
+        string tempPath,
+        OpenXmlValidationScope scope,
+        IReadOnlyList<ValidationErrorSnapshot> baselineErrors,
+        CancellationToken token)
     {
         try
         {
@@ -223,7 +222,34 @@ internal static class OpenXmlSupport
             if ((scope & OpenXmlValidationScope.CustomProperties) != 0 && document.CustomFilePropertiesPart is not null)
                 return "保存后的文档结构校验失败：自定义属性部件未能完全删除";
 
-            return ValidateScope(document, scope, token);
+            var afterErrors = new OpenXmlValidator(FileFormatVersions.Office2019)
+                .Validate(document, token)
+                .Select(Snapshot)
+                .ToList();
+            var newErrors = FindNewErrors(baselineErrors, afterErrors);
+            if (newErrors.Count == 0)
+            {
+                if (baselineErrors.Count > 0)
+                {
+                    Log.Information(
+                        "OpenXML 校验：保留 {Count} 个历史错误，未发现新增错误（{File}）",
+                        baselineErrors.Count,
+                        Path.GetFileName(tempPath));
+                }
+                return null;
+            }
+
+            Log.Warning(
+                "OpenXML 校验：发现新增错误（{File}，历史 {Historical} 个，现存 {Current} 个）",
+                Path.GetFileName(tempPath),
+                baselineErrors.Count,
+                afterErrors.Count);
+
+            var detail = string.Join("；", newErrors.Take(5).Select(e =>
+                $"{(string.IsNullOrEmpty(e.PartUri) ? string.Empty : e.PartUri + "：")}"
+                + $"{(string.IsNullOrEmpty(e.Path) ? string.Empty : e.Path + "：")}"
+                + $"{(e.Count > 1 ? $"新增 {e.Count} 处，" : string.Empty)}{e.Description}"));
+            return $"生成的文档未通过 OpenXML 校验（新增 {newErrors.Sum(e => e.Count)} 个错误）：{detail}";
         }
         catch (OperationCanceledException)
         {
@@ -233,6 +259,68 @@ internal static class OpenXmlSupport
         {
             return "保存后的文档结构校验失败，原文件保持不变：" + ex.Message;
         }
+    }
+
+    private readonly record struct ValidationFingerprint(
+        string PartUri,
+        ValidationErrorType ErrorType,
+        string Path,
+        string NodeName,
+        string Description,
+        string Id);
+
+    private sealed record ValidationErrorSnapshot(
+        ValidationFingerprint Fingerprint,
+        string PartUri,
+        string Path,
+        string Description);
+
+    private static ValidationFingerprint Fingerprint(ValidationErrorInfo error) => new(
+        error.Part?.Uri.ToString() ?? string.Empty,
+        error.ErrorType,
+        error.Path?.XPath ?? string.Empty,
+        error.Node?.LocalName ?? string.Empty,
+        error.Description ?? string.Empty,
+        error.Id ?? string.Empty);
+
+    private static ValidationErrorSnapshot Snapshot(ValidationErrorInfo error) => new(
+        Fingerprint(error),
+        error.Part?.Uri.ToString() ?? string.Empty,
+        error.Path?.XPath ?? string.Empty,
+        error.Description ?? string.Empty);
+
+    private static List<(string PartUri, string Path, string Description, int Count)> FindNewErrors(
+        IReadOnlyList<ValidationErrorSnapshot> baselineErrors,
+        IReadOnlyList<ValidationErrorSnapshot> afterErrors)
+    {
+        // 多重集合：同指纹错误在编辑后数量增加时才算新增，不能只做字符串集合差集。
+        var baselineCounts = new Dictionary<ValidationFingerprint, int>();
+        foreach (var error in baselineErrors)
+        {
+            baselineCounts[error.Fingerprint] = baselineCounts.TryGetValue(error.Fingerprint, out var count) ? count + 1 : 1;
+        }
+
+        var afterGroups = new Dictionary<ValidationFingerprint, (ValidationErrorSnapshot Error, int Count)>();
+        foreach (var error in afterErrors)
+        {
+            afterGroups[error.Fingerprint] = afterGroups.TryGetValue(error.Fingerprint, out var group)
+                ? (group.Error, group.Count + 1)
+                : (error, 1);
+        }
+
+        var newErrors = new List<(string PartUri, string Path, string Description, int Count)>();
+        foreach (var pair in afterGroups)
+        {
+            var before = baselineCounts.TryGetValue(pair.Key, out var baselineCount) ? baselineCount : 0;
+            var delta = pair.Value.Count - before;
+            if (delta <= 0) continue;
+            newErrors.Add((
+                pair.Value.Error.PartUri,
+                pair.Value.Error.Path,
+                pair.Value.Error.Description,
+                delta));
+        }
+        return newErrors;
     }
 
     private static void SaveRootElements(WordprocessingDocument document)
@@ -246,7 +334,11 @@ internal static class OpenXmlSupport
     {
         try
         {
-            if (File.Exists(path)) File.Delete(path);
+            if (!File.Exists(path)) return;
+            var attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+            File.Delete(path);
         }
         catch
         {

@@ -43,6 +43,7 @@
   <ItemGroup>
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
     <PackageReference Include="System.Management" Version="11.0.1" />
+    <PackageReference Include="Serilog" Version="4.4.2" />
   </ItemGroup>
 
   <!-- 引擎实测工具（tools/EngineProbe）要经 EngineHandle 拿到引擎实例做运行时检查 -->

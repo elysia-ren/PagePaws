@@ -42,6 +42,35 @@ public sealed class BatchPipelineExecutorTests
     }
 
     [Fact]
+    public async Task ReadOnlySourceIsCopiedWritableAndSourceStaysReadOnly()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("readonly.docx", "original");
+        File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.ReadOnly);
+        var processor = new FakeProcessor("t.write", context =>
+        {
+            File.WriteAllText(context.WorkingPath, "processed");
+            return ProcessResult.Ok("done");
+        });
+        try
+        {
+            var summary = await Run(folder, [Step(processor)], [source]);
+
+            var result = Assert.Single(summary.Results);
+            Assert.Equal(FileOutcome.Success, result.Outcome);
+            Assert.Equal("original", await File.ReadAllTextAsync(source));
+            Assert.True(File.GetAttributes(source).HasFlag(FileAttributes.ReadOnly));
+            Assert.True(File.Exists(result.FinalPath));
+            Assert.Equal("processed", await File.ReadAllTextAsync(result.FinalPath!));
+            Assert.False(File.GetAttributes(result.FinalPath!).HasFlag(FileAttributes.ReadOnly));
+        }
+        finally
+        {
+            File.SetAttributes(source, File.GetAttributes(source) & ~FileAttributes.ReadOnly);
+        }
+    }
+
+    [Fact]
     public async Task RefusesToRunWhenTheOutputFolderIsTheSourceFolderOrAboveIt()
     {
         using var folder = new TempFolder().Create();

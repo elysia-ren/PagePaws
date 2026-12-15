@@ -88,6 +88,10 @@ public sealed class BatchPipelineExecutor
             workingPath = PathNormalizer.UniquePath(requestedPath);
             Directory.CreateDirectory(Path.GetDirectoryName(workingPath)!);
             File.Copy(input.SourcePath, workingPath, overwrite: false);     // 唯一路径，不会覆盖已有结果/手工文件
+            // File.Copy 会保留源文件的只读属性；工作副本必须可写，否则后续处理器保存会失败。
+            var workingAttributes = File.GetAttributes(workingPath);
+            if ((workingAttributes & FileAttributes.ReadOnly) != 0)
+                File.SetAttributes(workingPath, workingAttributes & ~FileAttributes.ReadOnly);
 
             context = new FileContext
             {

@@ -107,4 +107,53 @@ public sealed class OpenXmlAtomicityTests
         Assert.Equal(before, File.ReadAllBytes(path));
         Assert.DoesNotContain(Directory.EnumerateFiles(folder.FullPath), f => f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
     }
+
+    [Fact]
+    public async Task RealWpsDocumentWithHistoricalDocumentAndStyleErrorsCanStillBeReplaced()
+    {
+        using var folder = new TempFolder().Create();
+        var path = RepoFixtures.Copy("group_wps.docx", folder.FullPath);
+        using (var document = WordprocessingDocument.Open(path, false))
+        {
+            var errors = new OpenXmlValidator(FileFormatVersions.Office2019).Validate(document).ToList();
+            Assert.NotEmpty(errors);
+            Assert.Contains(errors, e => (e.Part?.Uri.ToString() ?? string.Empty).Contains("/word/document.xml", StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(errors, e => (e.Part?.Uri.ToString() ?? string.Empty).Contains("/word/styles.xml", StringComparison.OrdinalIgnoreCase));
+        }
+
+        var result = await ((IFileProcessor)new OpenXmlFastReplaceProcessor()).ExecuteAsync(
+            new OpenXmlReplaceOptions { FindText = "ALPHA_GROUP_TOKEN", ReplaceText = "BETA_GROUP_TOKEN" },
+            new FileContext
+            {
+                OriginalPath = path,
+                WorkingPath = path,
+                OutputDirectory = folder.FullPath,
+            },
+            CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Contains("BETA_GROUP_TOKEN", OpenXmlTestDocs.BodyText(path));
+    }
+
+    [Fact]
+    public void NewErrorInPreviouslyCleanPartIsDetected()
+    {
+        using var folder = new TempFolder().Create();
+        var path = MakeDocx(folder);
+        var before = File.ReadAllBytes(path);
+
+        var result = OpenXmlSupport.Edit(path, document =>
+        {
+            var styles = document.MainDocumentPart!.AddNewPart<StyleDefinitionsPart>();
+            styles.FeedData(new MemoryStream(Encoding.UTF8.GetBytes(
+                "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:uncalledNewError/></w:styles>")));
+            return (ProcessResult.Ok("modified"), true);
+        }, OpenXmlValidationScope.MainDocument, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("未通过 OpenXML 校验", result.Message);
+        Assert.Contains("新增", result.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.DoesNotContain(Directory.EnumerateFiles(folder.FullPath), f => f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
+    }
 }

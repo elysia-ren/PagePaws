@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using DocBatchMaster.UI.ViewModels;
 
 namespace DocBatchMaster.UI;
@@ -30,6 +32,21 @@ public partial class MainWindow : Window
     {
         if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) _viewModel.AddPaths(paths);
         e.Handled = true;
+    }
+
+    private void OnChooseFilesClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_viewModel.AddFilesCommand.CanExecute(null)) _viewModel.AddFilesCommand.Execute(null);
+        e.Handled = true;
+    }
+
+    private void OnComboBoxPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is ComboBox combo && !combo.IsDropDownOpen)
+        {
+            combo.IsDropDownOpen = true;
+            e.Handled = true;
+        }
     }
 
     private void OnClosing(object? sender, CancelEventArgs e)

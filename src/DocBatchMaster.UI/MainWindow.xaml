@@ -5,301 +5,422 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
         Title="稿纸猫 PagePaws"
-        Width="1320" Height="840" MinWidth="1080" MinHeight="660"
+        Width="1360" Height="850" MinWidth="1080" MinHeight="700"
         WindowStartupLocation="CenterScreen"
         Icon="pack://application:,,,/Resources/app.ico"
         AllowDrop="True" PreviewDragOver="OnDragOver" PreviewDrop="OnDrop" Closing="OnClosing"
         Background="{StaticResource AppBackgroundBrush}"
-        FontFamily="Microsoft YaHei UI" FontSize="13" Foreground="{StaticResource TextBrushPrimary}">
-    <Grid Margin="22">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="58" />
-            <RowDefinition Height="14" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="14" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+        FontFamily="Microsoft YaHei UI" FontSize="13"
+        Foreground="{StaticResource TextBrushPrimary}">
 
-        <!-- Header -->
-        <Grid Grid.Row="0">
+    <Border Margin="10" Background="{StaticResource AppBackgroundBrush}"
+            BorderBrush="#DCDFF0" BorderThickness="1" CornerRadius="19" ClipToBounds="True">
+        <Grid>
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="218" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Width="38" Height="38" CornerRadius="11" Background="{StaticResource AccentSoftBrush}" Margin="0,0,12,0">
-                    <Grid>
-                        <Border Width="16" Height="21" CornerRadius="3" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1.7"
-                                Background="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-5,0,0,0" />
-                        <Border Width="16" Height="21" CornerRadius="3" BorderBrush="{StaticResource AccentBrush}" BorderThickness="1.7"
-                                Background="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="5,0,0,0">
-                            <StackPanel VerticalAlignment="Center" Margin="3,0">
-                                <Rectangle Height="1.5" Fill="{StaticResource AccentBrush}" Margin="0,0,0,3" />
-                                <Rectangle Height="1.5" Width="7" Fill="{StaticResource AccentBrush}" HorizontalAlignment="Left" />
-                            </StackPanel>
-                        </Border>
-                    </Grid>
-                </Border>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="稿纸猫" FontSize="21" FontWeight="Bold" />
-                    <TextBlock Text="PagePaws" FontSize="11" Foreground="{StaticResource TextBrushSecondary}" Margin="1,-1,0,0" />
-                </StackPanel>
-                <Border Width="1" Height="28" Background="{StaticResource BorderBrushSoft}" Margin="22,0" />
-                <TextBlock Text="文档批处理" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-            </StackPanel>
-            <Border Grid.Column="1" Background="#F0F8F4" BorderBrush="#DCEFE5" BorderThickness="1" CornerRadius="18"
-                    Padding="12,6" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal">
-                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
-                        <Ellipse.Style>
-                            <Style TargetType="Ellipse">
-                                <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsRunning}" Value="True">
-                                        <Setter Property="Fill" Value="{StaticResource AccentBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Ellipse.Style>
-                    </Ellipse>
-                    <TextBlock FontSize="12" FontWeight="SemiBold">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Text" Value="就绪" />
-                                <Setter Property="Foreground" Value="#287D60" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsRunning}" Value="True">
-                                        <Setter Property="Text" Value="处理中" />
-                                        <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
-                </StackPanel>
-            </Border>
-        </Grid>
-
-        <!-- Main workspace -->
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="310" />
-                <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="14" />
-                <ColumnDefinition Width="310" />
             </Grid.ColumnDefinitions>
 
-            <!-- File queue -->
-            <Border Grid.Column="0" Style="{StaticResource PanelCard}" IsEnabled="{Binding IsEditingEnabled}">
-                <Grid>
+            <!-- Sidebar -->
+            <Border Grid.Column="0" Background="{StaticResource SidebarBackgroundBrush}"
+                    BorderBrush="#E2E3F0" BorderThickness="0,0,1,0">
+                <Grid Margin="18,22,16,18">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="28" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="12" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <Grid Grid.Row="0" Margin="0,0,0,14">
+
+                    <Grid Grid.Row="0" Margin="4,0,0,0">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="43" />
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="文件列表" Style="{StaticResource SectionTitle}" />
-                        <Border Grid.Column="1" Background="#F3F0F7" CornerRadius="12" Padding="9,3">
-                            <TextBlock Text="{Binding Files.Count, StringFormat={}{0} 个}"
-                                       FontSize="11" Foreground="{StaticResource TextBrushSecondary}" />
+                        <Border Width="38" Height="38" CornerRadius="12" Background="#E6E6FF" VerticalAlignment="Center">
+                            <Canvas Width="30" Height="30" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <!-- A folded sheet with cat ears: deliberately not a paw mark. -->
+                                <Path Data="M5,10 L10,3 L15,9 L21,3 L26,10 L26,25 Q26,28 23,28 L8,28 Q5,28 5,25 Z"
+                                      Fill="#FFFFFF" Stroke="#6865E8" StrokeThickness="1.8"
+                                      StrokeLineJoin="Round" />
+                                <Ellipse Canvas.Left="10" Canvas.Top="15" Width="2.3" Height="2.3" Fill="#6865E8" />
+                                <Ellipse Canvas.Left="19" Canvas.Top="15" Width="2.3" Height="2.3" Fill="#6865E8" />
+                                <Path Data="M12,21 Q16,24 20,21" Stroke="#6865E8" StrokeThickness="1.5"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
                         </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="8,0,0,0">
+                            <TextBlock Text="PagePaws" FontSize="17" FontWeight="Bold" Foreground="#222342" />
+                            <TextBlock Text="稿纸猫" FontSize="11" Foreground="{StaticResource TextBrushSecondary}" Margin="1,1,0,0" />
+                        </StackPanel>
                     </Grid>
-                    <WrapPanel Grid.Row="1" Margin="0,0,0,12">
-                        <Button Content="＋ 添加文件" Command="{Binding AddFilesCommand}" Style="{StaticResource SecondaryButton}" Margin="0,0,7,0" />
-                        <Button Content="添加文件夹" Command="{Binding AddFolderCommand}" Style="{StaticResource SmallButton}" />
-                    </WrapPanel>
-                    <Grid Grid.Row="2">
-                        <ListBox ItemsSource="{Binding Files}" HorizontalContentAlignment="Stretch"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="#FBFAFC" BorderBrush="#F0EDF3" BorderThickness="1"
-                                            CornerRadius="9" Padding="8" Margin="0,0,0,6">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="30" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="Auto" />
-                                            </Grid.ColumnDefinitions>
-                                            <Border Width="28" Height="30" Background="#F0EDFF" CornerRadius="7" VerticalAlignment="Center">
-                                                <TextBlock Text="DOC" FontSize="8" FontWeight="Bold" Foreground="{StaticResource AccentBrush}"
-                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                            </Border>
-                                            <TextBlock Grid.Column="1" Text="{Binding RelativePath}" ToolTip="{Binding SourcePath}"
-                                                       VerticalAlignment="Center" Margin="9,0,5,0" TextTrimming="CharacterEllipsis"
-                                                       FontSize="12.5" Foreground="{StaticResource TextBrushPrimary}" />
-                                            <Button Grid.Column="2" Content="×" ToolTip="移除文件"
-                                                    Command="{Binding DataContext.RemoveFileCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
-                                                    CommandParameter="{Binding}" Style="{StaticResource SmallButton}"
-                                                    Padding="6,2" MinWidth="25" />
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                        </ListBox>
-                        <TextBlock Text="拖入文档，或点击添加文件">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyHint}">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Files.Count}" Value="0">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
-                    <Grid Grid.Row="3" Margin="0,12,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="保留文件夹相对路径" Style="{StaticResource MutedText}" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Content="清空列表" Command="{Binding ClearFilesCommand}"
-                                Style="{StaticResource SmallButton}" />
-                    </Grid>
+
+                    <TextBlock Grid.Row="2" Text="工作区" FontSize="11" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextBrushMuted}" Margin="8,0,0,9" />
+
+                    <StackPanel Grid.Row="4">
+                        <Border Style="{StaticResource ActiveSidebarItem}" Margin="0,0,0,7">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="▦" FontSize="18" Foreground="{StaticResource AccentBrush}"
+                                           VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="批处理任务" FontSize="13.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentDarkBrush}" VerticalAlignment="Center" Margin="7,0,0,0" />
+                            </Grid>
+                        </Border>
+                        <Button Style="{StaticResource SidebarActionButton}"
+                                Command="{Binding OpenOutputFolderCommand}" Margin="0,0,0,5">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="▱" FontSize="18" Width="28" HorizontalAlignment="Center" />
+                                <TextBlock Text="输出文件夹" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource SidebarActionButton}"
+                                Command="{Binding OpenLogFolderCommand}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="◷" FontSize="18" Width="28" HorizontalAlignment="Center" />
+                                <TextBlock Text="运行日志" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="6">
+                        <Button Style="{StaticResource SidebarActionButton}" Command="{Binding OpenAboutCommand}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="ⓘ" FontSize="17" Width="28" HorizontalAlignment="Center" />
+                                <TextBlock Text="关于稿纸猫" Margin="7,0,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Border Height="1" Background="#E1E2EF" Margin="5,13,5,11" />
+                        <TextBlock Text="PagePaws" FontSize="10.5" Foreground="{StaticResource TextBrushMuted}" Margin="9,0,0,0" />
+                    </StackPanel>
                 </Grid>
             </Border>
 
-            <!-- Processing steps -->
-            <Border Grid.Column="2" Style="{StaticResource PanelCard}" IsEnabled="{Binding IsEditingEnabled}">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
-                    <Grid Grid.Row="0" Margin="0,0,0,14">
-                        <TextBlock Text="处理步骤" Style="{StaticResource SectionTitle}" />
+            <!-- Main workspace -->
+            <Grid Grid.Column="1" Margin="20,18,20,14">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="154" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="92" />
+                    <RowDefinition Height="12" />
+                    <RowDefinition Height="78" />
+                    <RowDefinition Height="7" />
+                    <RowDefinition Height="23" />
+                </Grid.RowDefinitions>
+
+                <!-- Hero banner: same composition as the approved visual direction. -->
+                <Border Grid.Row="0" Background="{StaticResource HeroBackgroundBrush}" CornerRadius="18"
+                        BorderBrush="#E0E3FA" BorderThickness="1" ClipToBounds="True">
+                    <Grid>
+                        <Ellipse Width="270" Height="270" Fill="#FFFFFF" Opacity="0.22"
+                                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,280,-150" />
+                        <Ellipse Width="190" Height="190" Fill="#8D91F0" Opacity="0.08"
+                                 HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-95,50,0" />
+                        <Grid Margin="30,18,24,15">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="420" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="稿纸猫" FontSize="34" FontWeight="Bold"
+                                           Foreground="#20213D" />
+                                <TextBlock Text="文档批处理" FontSize="15" Foreground="#656B9A"
+                                           Margin="2,5,0,0" />
+                            </StackPanel>
+                            <Image Grid.Column="1" Source="pack://application:,,,/Resources/HeroCat.png"
+                                   Width="420" Height="154" Stretch="Uniform" HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" />
+                        </Grid>
                     </Grid>
-                    <Grid Grid.Row="1" Margin="0,0,0,14">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ComboBox ItemsSource="{Binding AvailableProcessors}"
-                                  SelectedItem="{Binding SelectedProcessorToAdd}"
-                                  DisplayMemberPath="Name" />
-                        <Button Grid.Column="1" Content="＋ 添加步骤" Command="{Binding AddStepCommand}"
-                                Style="{StaticResource SecondaryButton}" Margin="9,0,0,0" />
-                    </Grid>
-                    <Grid Grid.Row="2">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <ItemsControl ItemsSource="{Binding Steps}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="#FCFBFD" BorderBrush="{StaticResource BorderBrushSoft}"
-                                                BorderThickness="1" CornerRadius="11" Padding="13" Margin="0,0,0,9">
-                                            <StackPanel>
+                </Border>
+
+                <!-- Files + steps -->
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.08*" />
+                        <ColumnDefinition Width="13" />
+                        <ColumnDefinition Width="1*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- File selection -->
+                    <Border Grid.Column="0" Style="{StaticResource PanelCard}" IsEnabled="{Binding IsEditingEnabled}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="112" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0" Margin="0,0,0,13">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Width="29" Height="29" CornerRadius="9" Background="#E9EBFF" Margin="0,0,9,0">
+                                        <TextBlock Text="＋" FontSize="21" Foreground="{StaticResource AccentBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Text="选择文件" Style="{StaticResource SectionTitle}" />
+                                    <Border Background="#F1F0FB" CornerRadius="10" Padding="8,3" Margin="10,0,0,0">
+                                        <TextBlock Text="{Binding Files.Count, StringFormat={}{0}}" FontSize="11.5"
+                                                   Foreground="{StaticResource TextBrushSecondary}" />
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button Content="＋ 添加文件" Command="{Binding AddFilesCommand}"
+                                            Style="{StaticResource SecondaryButton}" Margin="0,0,6,0" />
+                                    <Button Content="添加文件夹" Command="{Binding AddFolderCommand}"
+                                            Style="{StaticResource SmallButton}" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Grid.Row="1" Margin="0,0,0,11">
+                                <Border Background="#FAFAFF" CornerRadius="13" />
+                                <Rectangle Stroke="#C9C8F3" StrokeThickness="1.2" StrokeDashArray="4,3"
+                                           RadiusX="13" RadiusY="13" />
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Border Width="35" Height="31" CornerRadius="7" Background="#E6E8FF" Margin="0,0,0,5">
+                                        <TextBlock Text="＋" FontSize="23" FontWeight="Light" Foreground="{StaticResource AccentBrush}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Text="拖放文档到这里" FontSize="13.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource TextBrushPrimary}" HorizontalAlignment="Center" />
+                                    <TextBlock Text="DOC  ·  DOCX  ·  DOCM  ·  RTF" FontSize="10.5"
+                                               Foreground="{StaticResource TextBrushMuted}" Margin="0,3,0,0"
+                                               HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Grid.Row="2">
+                                <ListBox ItemsSource="{Binding Files}" HorizontalContentAlignment="Stretch"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#FBFBFE" BorderBrush="#EEEFFA" BorderThickness="1"
+                                                    CornerRadius="9" Padding="8,6" Margin="0,0,0,5">
                                                 <Grid>
                                                     <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="31" />
                                                         <ColumnDefinition Width="*" />
                                                         <ColumnDefinition Width="Auto" />
                                                     </Grid.ColumnDefinitions>
-                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <Border Width="7" Height="7" CornerRadius="4" Background="{StaticResource AccentBrush}"
-                                                                Margin="0,0,9,0" VerticalAlignment="Center" />
-                                                        <TextBlock Text="{Binding Processor.Name}" FontSize="14" FontWeight="SemiBold"
-                                                                   Foreground="{StaticResource TextBrushPrimary}" VerticalAlignment="Center" />
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <CheckBox Content="启用" IsChecked="{Binding IsEnabled}" Margin="0,0,8,0" />
-                                                        <Button Content="↑" ToolTip="上移" Style="{StaticResource SmallButton}" Padding="7,3" Margin="0,0,3,0"
-                                                                Command="{Binding DataContext.MoveStepUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                CommandParameter="{Binding}" />
-                                                        <Button Content="↓" ToolTip="下移" Style="{StaticResource SmallButton}" Padding="7,3" Margin="0,0,3,0"
-                                                                Command="{Binding DataContext.MoveStepDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                CommandParameter="{Binding}" />
-                                                        <Button Content="×" ToolTip="移除步骤" Style="{StaticResource DangerButton}" Padding="7,3"
-                                                                Command="{Binding DataContext.RemoveStepCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                CommandParameter="{Binding}" />
-                                                    </StackPanel>
+                                                    <Border Width="27" Height="29" CornerRadius="7" Background="#E9EEFF"
+                                                            VerticalAlignment="Center">
+                                                        <TextBlock Text="W" FontSize="11" FontWeight="Bold"
+                                                                   Foreground="#547FE5" VerticalAlignment="Center"
+                                                                   HorizontalAlignment="Center" />
+                                                    </Border>
+                                                    <TextBlock Grid.Column="1" Text="{Binding RelativePath}" ToolTip="{Binding SourcePath}"
+                                                               Margin="8,0,6,0" VerticalAlignment="Center"
+                                                               TextTrimming="CharacterEllipsis" FontSize="12" />
+                                                    <Button Grid.Column="2" Content="×" ToolTip="移除文件"
+                                                            Style="{StaticResource SubtleButton}" Padding="5,0" MinWidth="25"
+                                                            Command="{Binding DataContext.RemoveFileCommand, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                                            CommandParameter="{Binding}" />
                                                 </Grid>
-                                                <Border Height="1" Background="#EFECF2" Margin="0,11,0,10" />
-                                                <ContentControl Content="{Binding Options}" />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                        <TextBlock Text="从上方添加处理步骤">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyHint}">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Steps.Count}" Value="0">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
-                </Grid>
-            </Border>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="尚未添加文件">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyHint}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Files.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
 
-            <!-- Engine and results -->
-            <Border Grid.Column="4" Style="{StaticResource PanelCard}">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-                    <TextBlock Grid.Row="0" Text="文档引擎" Style="{StaticResource SectionTitle}" Margin="0,0,0,12" />
-                    <ComboBox Grid.Row="1" ItemsSource="{Binding EngineOptions}" DisplayMemberPath="Label"
-                              SelectedValuePath="Value" SelectedValue="{Binding EnginePreference, Mode=TwoWay}"
-                              IsEnabled="{Binding IsEditingEnabled}" />
-                    <TextBlock Grid.Row="2" Text="{Binding EngineInfoText}" Foreground="{StaticResource TextBrushSecondary}"
-                               FontSize="11.5" TextWrapping="Wrap" Margin="1,9,1,13" />
-                    <Border Grid.Row="3" Height="1" Background="{StaticResource BorderBrushSoft}" Margin="0,0,0,13" />
-                    <Grid Grid.Row="4">
+                            <Grid Grid.Row="3" Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="保留原文件夹层级" Style="{StaticResource MutedText}" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Content="清空列表" Command="{Binding ClearFilesCommand}"
+                                        Style="{StaticResource SmallButton}" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- Processing steps -->
+                    <Border Grid.Column="2" Style="{StaticResource PanelCard}" IsEnabled="{Binding IsEditingEnabled}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0" Margin="0,0,0,13">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Width="29" Height="29" CornerRadius="9" Background="#F0EBFF" Margin="0,0,9,0">
+                                        <TextBlock Text="≋" FontSize="22" Foreground="#8B6DE8"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Text="处理步骤" Style="{StaticResource SectionTitle}" />
+                                    <Border Background="#F1F0FB" CornerRadius="10" Padding="8,3" Margin="10,0,0,0">
+                                        <TextBlock Text="{Binding Steps.Count, StringFormat={}{0}}" FontSize="11.5"
+                                                   Foreground="{StaticResource TextBrushSecondary}" />
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid Grid.Row="1" Margin="0,0,0,11">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <ComboBox Grid.Column="0" ItemsSource="{Binding AvailableProcessors}"
+                                          SelectedItem="{Binding SelectedProcessorToAdd}"
+                                          DisplayMemberPath="Name" />
+                                <Button Grid.Column="2" Content="＋ 添加" Command="{Binding AddStepCommand}"
+                                        Style="{StaticResource SecondaryButton}" />
+                            </Grid>
+
+                            <Grid Grid.Row="2">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <ItemsControl ItemsSource="{Binding Steps}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="#FBFBFE" BorderBrush="#E9E9F4" BorderThickness="1"
+                                                        CornerRadius="11" Padding="10" Margin="0,0,0,7">
+                                                    <Grid>
+                                                        <Grid.RowDefinitions>
+                                                            <RowDefinition Height="Auto" />
+                                                            <RowDefinition Height="Auto" />
+                                                        </Grid.RowDefinitions>
+                                                        <Grid Grid.Row="0">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="34" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Width="29" Height="29" CornerRadius="8" Background="#EAF0FF"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock Text="文" FontSize="12" FontWeight="SemiBold"
+                                                                           Foreground="#5B7FE5" HorizontalAlignment="Center"
+                                                                           VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <TextBlock Grid.Column="1" Text="{Binding Processor.Name}"
+                                                                       FontSize="13" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource TextBrushPrimary}"
+                                                                       VerticalAlignment="Center" Margin="7,0,4,0"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <CheckBox Content="启用" IsChecked="{Binding IsEnabled}"
+                                                                          Style="{StaticResource TogglePillCheckBox}" Margin="0,0,9,0" />
+                                                                <Button Content="↑" ToolTip="上移" Style="{StaticResource SmallButton}"
+                                                                        Padding="6,2" MinWidth="25" Margin="0,0,3,0"
+                                                                        Command="{Binding DataContext.MoveStepUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                        CommandParameter="{Binding}" />
+                                                                <Button Content="↓" ToolTip="下移" Style="{StaticResource SmallButton}"
+                                                                        Padding="6,2" MinWidth="25" Margin="0,0,3,0"
+                                                                        Command="{Binding DataContext.MoveStepDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                        CommandParameter="{Binding}" />
+                                                                <Button Content="×" ToolTip="移除步骤" Style="{StaticResource DangerButton}"
+                                                                        Padding="6,2" MinWidth="25"
+                                                                        Command="{Binding DataContext.RemoveStepCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                                        CommandParameter="{Binding}" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                        <Expander Grid.Row="1" Header="参数设置" Margin="41,5,0,0"
+                                                                  FontSize="11.5" Foreground="{StaticResource TextBrushSecondary}"
+                                                                  IsExpanded="False">
+                                                            <Border BorderBrush="#ECECF5" BorderThickness="0,1,0,0" Padding="0,10,0,1" Margin="0,7,0,0">
+                                                                <ContentControl Content="{Binding Options}" />
+                                                            </Border>
+                                                        </Expander>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <TextBlock Text="添加处理步骤">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyHint}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Steps.Count}" Value="0">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- Results strip -->
+                <Border Grid.Row="4" Style="{StaticResource PanelCard}" Padding="14,10">
+                    <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="5" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Margin="0,0,0,9">
+                        <Grid Grid.Row="0">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="处理结果" Style="{StaticResource SectionTitle}" FontSize="15" />
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="处理结果" Style="{StaticResource SectionTitle}" FontSize="15" />
+                                <TextBlock Text="{Binding Results.Count}" FontSize="11.5"
+                                           Foreground="{StaticResource TextBrushMuted}" Margin="8,1,0,0" />
+                            </StackPanel>
                             <Button Grid.Column="1" Content="复制失败原因" Command="{Binding CopyFailuresCommand}"
                                     Style="{StaticResource SmallButton}" />
                         </Grid>
-                        <Grid Grid.Row="1">
+                        <Grid Grid.Row="2">
                             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                 <ItemsControl ItemsSource="{Binding Results}">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
-                                            <Border Background="#FBFAFC" BorderBrush="#EEEAF2" BorderThickness="1"
-                                                    CornerRadius="8" Padding="9" Margin="0,0,0,7">
-                                                <StackPanel>
-                                                    <TextBlock TextTrimming="CharacterEllipsis" FontSize="12" FontWeight="SemiBold">
-                                                        <Run Text="{Binding OutcomeLabel, Mode=OneWay}" />
-                                                        <Run Text="  ·  " />
-                                                        <Run Text="{Binding RelativePath, Mode=OneWay}" />
-                                                    </TextBlock>
-                                                    <TextBlock Text="{Binding Message, Mode=OneWay}" TextWrapping="Wrap"
-                                                               Foreground="{StaticResource TextBrushSecondary}" FontSize="11.5" Margin="0,4,0,0" />
-                                                </StackPanel>
-                                            </Border>
+                                            <Grid Margin="0,1">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="74" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="2*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding OutcomeLabel}" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextBrushSecondary}" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="1" Text="{Binding RelativePath}" FontSize="11.5"
+                                                           Foreground="{StaticResource TextBrushPrimary}" TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                                                <TextBlock Grid.Column="2" Text="{Binding Message}" FontSize="11"
+                                                           Foreground="{StaticResource TextBrushSecondary}" TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
                             </ScrollViewer>
-                            <TextBlock Text="处理完成后显示结果">
+                            <TextBlock Text="暂无处理结果">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource EmptyHint}">
                                         <Setter Property="Visibility" Value="Collapsed" />
@@ -313,54 +434,68 @@
                             </TextBlock>
                         </Grid>
                     </Grid>
-                    <StackPanel Grid.Row="5" Orientation="Horizontal" Margin="0,12,0,0">
-                        <Button Content="打开输出" Command="{Binding OpenOutputFolderCommand}" Style="{StaticResource SmallButton}" Margin="0,0,6,0" />
-                        <Button Content="日志" Command="{Binding OpenLogFolderCommand}" Style="{StaticResource SmallButton}" Margin="0,0,6,0" />
-                        <Button Content="关于" Command="{Binding OpenAboutCommand}" Style="{StaticResource SmallButton}" />
-                    </StackPanel>
-                </Grid>
-            </Border>
-        </Grid>
+                </Border>
 
-        <!-- Output and run controls -->
-        <Border Grid.Row="4" Style="{StaticResource PanelCard}" Padding="16,14">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="12" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Grid Grid.Row="0">
+                <!-- Output, engine and primary action -->
+                <Border Grid.Row="6" Style="{StaticResource PanelCard}" Padding="13,10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2.1*" />
+                            <ColumnDefinition Width="13" />
+                            <ColumnDefinition Width="1.05*" />
+                            <ColumnDefinition Width="13" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <TextBlock Text="输出目录" FontSize="11.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextBrushSecondary}" Margin="1,0,0,5" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="7" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Text="{Binding OutputDirectory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         ToolTip="输出目录" IsEnabled="{Binding IsEditingEnabled}" />
+                                <Button Grid.Column="2" Content="浏览…" Command="{Binding BrowseOutputCommand}"
+                                        Style="{StaticResource SmallButton}" IsEnabled="{Binding IsEditingEnabled}" />
+                            </Grid>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                            <TextBlock Text="文档引擎" FontSize="11.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TextBrushSecondary}" Margin="1,0,0,5" />
+                            <ComboBox ItemsSource="{Binding EngineOptions}" DisplayMemberPath="Label"
+                                      SelectedValuePath="Value" SelectedValue="{Binding EnginePreference, Mode=TwoWay}"
+                                      ToolTip="{Binding EngineInfoText}" IsEnabled="{Binding IsEditingEnabled}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Bottom">
+                            <Button Content="取消" Command="{Binding CancelCommand}"
+                                    Style="{StaticResource SmallButton}" MinHeight="46" Margin="0,0,7,0" />
+                            <Button Content="▶  开始处理" Command="{Binding StartCommand}"
+                                    Style="{StaticResource PrimaryButton}" MinWidth="166" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Status and progress -->
+                <Grid Grid.Row="8" Margin="2,0,2,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="输出目录" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0" />
-                    <TextBox Grid.Column="1" Text="{Binding OutputDirectory, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                             VerticalContentAlignment="Center" IsEnabled="{Binding IsEditingEnabled}" />
-                    <Button Grid.Column="2" Content="浏览…" Command="{Binding BrowseOutputCommand}"
-                            Style="{StaticResource SecondaryButton}" Margin="9,0,0,0" Padding="15,6"
-                            IsEnabled="{Binding IsEditingEnabled}" />
-                </Grid>
-                <Grid Grid.Row="2">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center">
-                        <ProgressBar Value="{Binding ProgressValue}" Maximum="{Binding ProgressMaximum}" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="7" Height="7" Fill="{StaticResource SuccessBrush}" Margin="0,0,8,0" />
                         <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{StaticResource TextBrushSecondary}"
-                                   TextTrimming="CharacterEllipsis" Margin="0,7,12,0" />
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Content="取消" Command="{Binding CancelCommand}" Style="{StaticResource SecondaryButton}"
-                                Margin="0,0,9,0" Padding="17,10" />
-                        <Button Content="开始处理  ›" Command="{Binding StartCommand}" Style="{StaticResource PrimaryButton}"
-                                MinWidth="156" />
-                    </StackPanel>
+                    <ProgressBar Grid.Column="1" Value="{Binding ProgressValue}" Maximum="{Binding ProgressMaximum}"
+                                 VerticalAlignment="Center" Margin="18,0" />
+                    <TextBlock Grid.Column="2" Text="{Binding Files.Count, StringFormat={}{0} 个文件}"
+                               FontSize="11.5" Foreground="{StaticResource TextBrushSecondary}"
+                               VerticalAlignment="Center" />
                 </Grid>
             </Grid>
-        </Border>
-    </Grid>
+        </Grid>
+    </Border>
 </Window>

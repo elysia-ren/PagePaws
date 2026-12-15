@@ -4,40 +4,27 @@
                     xmlns:fmt="clr-namespace:DocBatchMaster.Engines.Processors.Formatting;assembly=DocBatchMaster.Engines"
                     xmlns:openxml="clr-namespace:DocBatchMaster.Engines.Processors.OpenXml;assembly=DocBatchMaster.Engines">
 
-    <Style x:Key="OptionLabel" TargetType="TextBlock">
-        <Setter Property="FontSize" Value="11.5" />
-        <Setter Property="FontWeight" Value="Medium" />
-        <Setter Property="Foreground" Value="#777181" />
-        <Setter Property="Margin" Value="0,0,0,4" />
-    </Style>
-
-    <Style x:Key="OptionInput" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
-        <Setter Property="MinHeight" Value="32" />
-        <Setter Property="Padding" Value="9,5" />
-        <Setter Property="FontSize" Value="12.5" />
-    </Style>
-
     <DataTemplate DataType="{x:Type opts:ReplaceOptions}">
         <StackPanel>
-            <TextBlock Text="查找内容" Style="{StaticResource OptionLabel}" />
-            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,9" />
-            <TextBlock Text="替换为" Style="{StaticResource OptionLabel}" />
-            <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,8" />
+            <TextBlock Text="查找内容" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+            <TextBlock Text="替换为" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
             <WrapPanel>
-                <CheckBox Content="区分大小写" IsChecked="{Binding MatchCase}" Margin="0,0,18,0" />
+                <CheckBox Content="区分大小写" IsChecked="{Binding MatchCase}" Margin="0,0,16,0" />
                 <CheckBox Content="全字匹配" IsChecked="{Binding MatchWholeWord}" />
             </WrapPanel>
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type opts:ToPdfOptions}">
-        <TextBlock Text="PDF" FontSize="11" Foreground="#8B8596" />
+        <TextBlock Text="无需额外设置" Style="{StaticResource MutedText}" />
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type fmt:CleanupOptions}">
         <StackPanel>
             <CheckBox Content="删除空段落" IsChecked="{Binding RemoveEmptyParagraphs}" Margin="0,0,0,6" />
-            <CheckBox Content="删除段首段尾空格" IsChecked="{Binding TrimEdgeSpaces}" Margin="0,0,0,6" />
+            <CheckBox Content="删除段首段尾空格/制表符" IsChecked="{Binding TrimEdgeSpaces}" Margin="0,0,0,6" />
             <CheckBox Content="合并连续空格" IsChecked="{Binding CollapseRepeatedSpaces}" />
         </StackPanel>
     </DataTemplate>
@@ -51,41 +38,14 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="中文字体" Style="{StaticResource OptionLabel}" />
-                    <TextBox Text="{Binding FontNameFarEast, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+                    <TextBlock Text="中文字体" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding FontNameFarEast, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Text="西文字体" Style="{StaticResource OptionLabel}" />
-                    <TextBox Text="{Binding FontNameAscii, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+                    <TextBlock Text="西文字体" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding FontNameAscii, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
                 </StackPanel>
             </Grid>
-            <Grid Margin="0,9,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="10" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0">
-                    <TextBlock Text="字号（磅）" Style="{StaticResource OptionLabel}" />
-                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
-                </StackPanel>
-                <StackPanel Grid.Column="2">
-                    <TextBlock Text="首行缩进（字符）" Style="{StaticResource OptionLabel}" />
-                    <TextBox Text="{Binding FirstLineIndentChars, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
-                </StackPanel>
-            </Grid>
-            <TextBlock Text="行距倍数" Style="{StaticResource OptionLabel}" Margin="0,9,0,4" />
-            <TextBox Text="{Binding LineSpacingMultiple, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
-            <CheckBox Content="跳过标题样式" IsChecked="{Binding SkipHeadingStyles}" Margin="0,9,0,0" />
-        </StackPanel>
-    </DataTemplate>
-
-    <DataTemplate DataType="{x:Type fmt:WatermarkOptions}">
-        <StackPanel>
-            <TextBlock Text="水印文字" Style="{StaticResource OptionLabel}" />
-            <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,8" />
-            <TextBlock Text="图片路径（可选）" Style="{StaticResource OptionLabel}" />
-            <TextBox Text="{Binding ImagePath, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,8" />
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -93,27 +53,54 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="字体" Style="{StaticResource OptionLabel}" />
-                    <TextBox Text="{Binding FontName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+                    <TextBlock Text="字号（磅）" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Text="字号" Style="{StaticResource OptionLabel}" />
-                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+                    <TextBlock Text="首行缩进（字符）" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding FirstLineIndentChars, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
                 </StackPanel>
             </Grid>
-            <Grid Margin="0,8,0,0">
+            <TextBlock Text="行距倍数" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding LineSpacingMultiple, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+            <CheckBox Content="跳过标题样式" IsChecked="{Binding SkipHeadingStyles}" />
+        </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type fmt:WatermarkOptions}">
+        <StackPanel>
+            <TextBlock Text="水印文字" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+            <TextBlock Text="水印图片路径" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding ImagePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+            <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="10" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="旋转角度" Style="{StaticResource OptionLabel}" />
-                    <TextBox Text="{Binding Rotation, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+                    <TextBlock Text="字体" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding FontName, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Text="图片宽度（页宽 %）" Style="{StaticResource OptionLabel}" />
-                    <TextBox Text="{Binding ImageWidthPercent, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+                    <TextBlock Text="字号" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+                </StackPanel>
+            </Grid>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="旋转角度" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding Rotation, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="图片宽度（页宽 %）" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding ImageWidthPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
                 </StackPanel>
             </Grid>
         </StackPanel>
@@ -121,31 +108,27 @@
 
     <DataTemplate DataType="{x:Type fmt:ImageWidthOptions}">
         <StackPanel>
-            <TextBlock Text="统一宽度（厘米）" Style="{StaticResource OptionLabel}" />
-            <TextBox Text="{Binding WidthCm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
-            <CheckBox Content="小图不放大" IsChecked="{Binding DontEnlargeSmallImages}" Margin="0,9,0,0" />
+            <TextBlock Text="统一宽度（厘米）" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding WidthCm, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+            <CheckBox Content="小图不放大" IsChecked="{Binding DontEnlargeSmallImages}" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type fmt:TableStyleOptions}">
         <StackPanel>
-            <TextBlock Text="表格样式名" Style="{StaticResource OptionLabel}" />
-            <TextBox Text="{Binding TableStyle, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+            <TextBlock Text="表格样式名" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding TableStyle, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type openxml:OpenXmlReplaceOptions}">
         <StackPanel>
-            <Border Background="#FFF8E9" BorderBrush="#F3E5C5" BorderThickness="1" CornerRadius="7"
-                    Padding="8,6" Margin="0,0,0,9">
-                <TextBlock Text="仅限 .docx 正文" FontSize="11" Foreground="#986D28" />
-            </Border>
-            <TextBlock Text="查找内容" Style="{StaticResource OptionLabel}" />
-            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,9" />
-            <TextBlock Text="替换为" Style="{StaticResource OptionLabel}" />
-            <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,8" />
+            <TextBlock Text="查找内容" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+            <TextBlock Text="替换为" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
             <WrapPanel>
-                <CheckBox Content="区分大小写" IsChecked="{Binding MatchCase}" Margin="0,0,18,0" />
+                <CheckBox Content="区分大小写" IsChecked="{Binding MatchCase}" Margin="0,0,16,0" />
                 <CheckBox Content="全字匹配" IsChecked="{Binding MatchWholeWord}" />
             </WrapPanel>
         </StackPanel>
@@ -153,20 +136,21 @@
 
     <DataTemplate DataType="{x:Type openxml:ExtractImagesOptions}">
         <StackPanel>
-            <TextBlock Text="图片文件夹后缀" Style="{StaticResource OptionLabel}" />
-            <TextBox Text="{Binding FolderSuffix, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+            <TextBlock Text="图片文件夹后缀" Style="{StaticResource MutedText}" />
+            <TextBox Text="{Binding FolderSuffix, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type openxml:CleanMetadataOptions}">
         <StackPanel>
-            <CheckBox Content="清理作者、标题与关键词" IsChecked="{Binding ClearCoreProperties}" Margin="0,0,0,6" />
-            <CheckBox Content="清理公司与模板信息" IsChecked="{Binding ClearAppProperties}" Margin="0,0,0,6" />
+            <CheckBox Content="清理核心属性" IsChecked="{Binding ClearCoreProperties}" Margin="0,0,0,6" />
+            <CheckBox Content="清理扩展属性" IsChecked="{Binding ClearAppProperties}" Margin="0,0,0,6" />
             <CheckBox Content="删除自定义属性" IsChecked="{Binding RemoveCustomProperties}" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type opts:SaveAsDocxOptions}">
-        <TextBlock Text="DOC / RTF / DOCM → DOCX" FontSize="11" Foreground="#8B8596" />
+        <TextBlock Text="无需额外设置" Style="{StaticResource MutedText}" />
     </DataTemplate>
+
 </ResourceDictionary>

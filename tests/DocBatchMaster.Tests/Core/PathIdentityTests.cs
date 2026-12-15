@@ -96,6 +96,40 @@ public sealed class PathIdentityTests
     }
 
     [Fact]
+    public void FileCollectorDeduplicatesSameFileReachedThroughJunction()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("source/a.docx");
+        var alias = Path.Combine(folder.FullPath, "source-alias");
+        TestJunction.Create(alias, folder.Folder("source"));
+        try
+        {
+            var inputs = FileCollector.Collect([folder.Folder("source"), alias], WordDocs);
+
+            Assert.Single(inputs);
+        }
+        finally
+        {
+            TestJunction.Delete(alias);
+        }
+    }
+
+    [Fact]
+    public void AncestorIdentityWalkFindsGrandparentDirectory()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("parent/inner/a.docx");
+        var grandparent = folder.Folder("parent");
+        Assert.True(PathIdentity.TryResolveExisting(grandparent, out var resolved, out var error), error);
+        var identity = resolved.Identity ?? throw new InvalidOperationException("没有取到目录 File ID");
+
+        var cache = new Dictionary<string, ResolvedPath?>(StringComparer.OrdinalIgnoreCase);
+
+        Assert.True(PathIdentity.HasAncestorDirectoryWithIdentity(source, identity, cache));
+        Assert.False(PathIdentity.HasAncestorDirectoryWithIdentity(source, new PathFileIdentity(1, 2, 3), cache));
+    }
+
+    [Fact]
     public void ValidateFailsClosedWhenOutputPathCannotBeResolved()
     {
         using var folder = new TempFolder().Create();

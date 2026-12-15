@@ -11,7 +11,7 @@ public readonly record struct PathFileIdentity(ulong VolumeSerialNumber, ulong F
 /// <summary>
 /// 一个路径的真实身份。PhysicalPath 来自 GetFinalPathNameByHandleW，已经展开 Junction、
 /// 符号链接、SUBST、映射盘和挂载点；Identity 来自 FileIdInfo，个别文件系统拿不到时会为 null，
-/// 此时仍使用 PhysicalPath 做包含关系判断，但不会把“拿不到身份”当作失败以外的成功依据。
+/// 此时仍允许按 PhysicalPath 做降级比较；只有最终物理路径也无法解析时才拒绝启动批次。
 /// </summary>
 public sealed record ResolvedPath(string RequestedPath, string PhysicalPath, PathFileIdentity? Identity);
 
@@ -157,6 +157,7 @@ public static class PathIdentity
         if (!TryResolveOutputRoot(outputRootDir, out var output, out var outputError))
             return "无法确认输出目录的真实位置，为避免写错位置已拒绝启动：" + outputError;
 
+        var directoryCache = new Dictionary<string, ResolvedPath?>(StringComparer.OrdinalIgnoreCase);
         foreach (var sourceFile in sourceFiles)
         {
             if (!TryResolveExisting(sourceFile, out var source, out var sourceError))
@@ -165,20 +166,38 @@ public static class PathIdentity
             if (IsSameOrInside(source.PhysicalPath, output.PhysicalPath))
                 return "输出目录不能是源文件所在的目录或它的物理上级（包括经 Junction/符号链接指向的位置），否则会覆盖原文件。请换一个输出目录。";
 
-            // 真实路径比较为主；再比较文件身份，覆盖同一物理目录的不同路径写法。
-            if (output.Identity is { } outputIdentity)
+            // 真实路径包含关系为主；如果两条路径的字符串无法统一（例如不同盘符/卷挂载别名），
+            // 再沿源文件的目录祖先逐级比较卷标识 + File ID，避免只看直接父目录。
+            if (output.Identity is { } outputIdentity
+                && HasAncestorDirectoryWithIdentity(source.PhysicalPath, outputIdentity, directoryCache))
             {
-                var sourceDirectory = Path.GetDirectoryName(source.PhysicalPath);
-                if (!string.IsNullOrEmpty(sourceDirectory)
-                    && TryResolveExisting(sourceDirectory, out var parent, out _)
-                    && parent.Identity == outputIdentity)
-                {
-                    return "输出目录不能是源文件所在的目录或它的物理上级（包括经 Junction/符号链接指向的位置），否则会覆盖原文件。请换一个输出目录。";
-                }
+                return "输出目录不能是源文件所在的目录或它的物理上级（包括经 Junction/符号链接指向的位置），否则会覆盖原文件。请换一个输出目录。";
             }
         }
 
         return null;
+    }
+
+    internal static bool HasAncestorDirectoryWithIdentity(
+        string filePhysicalPath,
+        PathFileIdentity identity,
+        Dictionary<string, ResolvedPath?> cache)
+    {
+        var directory = Path.GetDirectoryName(filePhysicalPath);
+        while (!string.IsNullOrEmpty(directory))
+        {
+            if (!cache.TryGetValue(directory, out var resolved))
+            {
+                resolved = TryResolveExisting(directory, out var info, out _) ? info : null;
+                cache[directory] = resolved;
+            }
+            if (resolved?.Identity == identity) return true;
+
+            var parent = Path.GetDirectoryName(directory);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, directory, StringComparison.OrdinalIgnoreCase)) break;
+            directory = parent;
+        }
+        return false;
     }
 
     private static string? GetFinalPath(SafeFileHandle handle, string fallbackForMessage, out string error)

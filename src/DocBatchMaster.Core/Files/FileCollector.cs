@@ -29,7 +29,11 @@ public static class FileCollector
             var full = PathNormalizer.Normalize(source);
             if (!PathIdentity.TryResolveExisting(full, out var resolved, out var resolveError))
                 throw new IOException("无法确认文件真实位置：" + resolveError);
-            if (!seen.Add(resolved.PhysicalPath)) return;                                               // 同一个文件只收一次（含别名）
+            // 有文件身份时优先按卷 + File ID 去重；拿不到 File ID 才退回规范化物理路径。
+            var identityKey = resolved.Identity is { } identity
+                ? $"id:{identity.VolumeSerialNumber}:{identity.FileIdLow}:{identity.FileIdHigh}"
+                : "path:" + resolved.PhysicalPath;
+            if (!seen.Add(identityKey)) return;                                                         // 同一个文件只收一次（含别名）
             if (excluded is not null && PathIdentity.IsSameOrInside(resolved.PhysicalPath, excluded.PhysicalPath)) return;
             if (!wanted.Contains(Path.GetExtension(full))) return;
             if (Path.GetFileName(full).StartsWith("~$", StringComparison.Ordinal)) return;              // 引擎打开文档时生成的锁文件

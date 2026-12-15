@@ -88,6 +88,9 @@ internal static class OpenXmlSupport
             if ((tempAttributes & FileAttributes.ReadOnly) != 0)
                 File.SetAttributes(tempPath, tempAttributes & ~FileAttributes.ReadOnly);
 
+            // 基线必须来自同一份临时文件在编辑前的状态，不能等编辑后再去读可能已被其他程序改写的原路径。
+            var baselineErrors = CapturePackageErrors(tempPath, token);
+
             ProcessResult result;
             using (var document = WordprocessingDocument.Open(
                        tempPath,
@@ -100,20 +103,19 @@ internal static class OpenXmlSupport
                 if (!result.IsSuccess || !modified) return result;
 
                 token.ThrowIfCancellationRequested();
-                SaveRootElements(document);
+                SaveRootElements(document, validationScope);
                 token.ThrowIfCancellationRequested();
                 document.Save();
             }
 
             token.ThrowIfCancellationRequested();
-            // 原文件直到 File.Replace 之前都没有被改写，用它采集编辑前的历史校验错误。
-            var baselineErrors = CapturePackageErrors(fullPath, token);
             afterTempSaved?.Invoke(tempPath);
 
             if (ValidateSavedPackage(tempPath, validationScope, baselineErrors, token) is { } packageProblem)
                 return ProcessResult.Fail(packageProblem);
 
             token.ThrowIfCancellationRequested();
+            FlushFileToDisk(tempPath);
             try
             {
                 // 同目录、同卷；禁止 File.Replace 失败后悄悄退化成普通复制覆盖。
@@ -323,11 +325,22 @@ internal static class OpenXmlSupport
         return newErrors;
     }
 
-    private static void SaveRootElements(WordprocessingDocument document)
+    private static void SaveRootElements(WordprocessingDocument document, OpenXmlValidationScope scope)
     {
-        document.MainDocumentPart?.Document?.Save();
-        document.ExtendedFilePropertiesPart?.Properties?.Save();
-        document.CustomFilePropertiesPart?.Properties?.Save();
+        if ((scope & OpenXmlValidationScope.MainDocument) != 0)
+            document.MainDocumentPart?.Document?.Save();
+        if ((scope & OpenXmlValidationScope.ExtendedProperties) != 0)
+            document.ExtendedFilePropertiesPart?.Properties?.Save();
+        if ((scope & OpenXmlValidationScope.CustomProperties) != 0)
+            document.CustomFilePropertiesPart?.Properties?.Save();
+    }
+
+    private static void FlushFileToDisk(string path)
+    {
+        // File.Replace 只保证命名空间上的原子替换；先把已关闭的临时文件刷到磁盘，
+        // 降低突然断电时“目录项已替换但内容尚未落盘”的风险。
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None);
+        stream.Flush(flushToDisk: true);
     }
 
     private static void TryDelete(string path)

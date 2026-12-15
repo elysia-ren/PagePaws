@@ -10,4 +10,8 @@
     <RuntimeIdentifier />
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="DocBatchMaster.Tests" />
+  </ItemGroup>
+
 </Project>

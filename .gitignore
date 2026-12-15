@@ -491,3 +491,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# 合并源码导出文件（本地生成，不入库）
+src/AllCode.txt

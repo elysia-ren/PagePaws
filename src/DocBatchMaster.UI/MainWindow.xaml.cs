@@ -24,18 +24,34 @@ public partial class MainWindow : Window
 
     private void OnDragOver(object sender, DragEventArgs e)
     {
+        if (_viewModel.IsRunning)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
         e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
 
     private void OnDrop(object sender, DragEventArgs e)
     {
+        if (_viewModel.IsRunning)
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) _viewModel.AddPaths(paths);
         e.Handled = true;
     }
 
     private void OnChooseFilesClick(object sender, MouseButtonEventArgs e)
     {
+        if (_viewModel.IsRunning)
+        {
+            e.Handled = true;
+            return;
+        }
         if (_viewModel.AddFilesCommand.CanExecute(null)) _viewModel.AddFilesCommand.Execute(null);
         e.Handled = true;
     }

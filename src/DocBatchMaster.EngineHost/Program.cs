@@ -226,6 +226,7 @@ while (!exit)
                 }
             });
             tasks[request.Id] = infoTask;
+            _ = infoTask.ContinueWith(_ => { tasks.TryRemove(request.Id, out var ignored); }, TaskScheduler.Default);
             break;
         }
         case "shutdown":

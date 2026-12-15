@@ -92,6 +92,28 @@ public sealed class BatchPipelineExecutorTests
     }
 
     [Fact]
+    public async Task RejectsRelativePathThatEscapesOutputDirectory()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("a.docx", "content");
+        var output = folder.Folder("Output");
+        var processor = Ok();
+
+        var summary = await new BatchPipelineExecutor().ExecuteBatchAsync(
+            [new BatchInput(source, @"..\escaped.docx")],
+            [Step(processor)],
+            output,
+            null,
+            CancellationToken.None);
+
+        var result = Assert.Single(summary.Results);
+        Assert.Equal(FileOutcome.Failed, result.Outcome);
+        Assert.Contains("超出输出目录", result.Message);
+        Assert.Equal("content", await File.ReadAllTextAsync(source));
+        Assert.False(File.Exists(Path.Combine(folder.FullPath, "escaped.docx")));
+    }
+
+    [Fact]
     public async Task AcceptsAnOutputSubfolderInsideTheSourceFolder()
     {
         using var folder = new TempFolder().Create();

@@ -54,8 +54,8 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
 
         var targetPoints = (float)(options.WidthCm * PointsPerCm);
         var resized = 0;
+        var aspectAdjusted = 0;
         var skippedSmall = 0;
-        var changed = false;
 
         for (var i = 1; i <= count; i++)
         {
@@ -69,7 +69,7 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
                 if (shape.LockAspectRatio != Office.MsoTriState.msoTrue)
                 {
                     shape.LockAspectRatio = Office.MsoTriState.msoTrue;
-                    changed = true;
+                    aspectAdjusted++;
                 }
 
                 var currentWidth = shape.Width;
@@ -82,7 +82,6 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
 
                 shape.Width = targetPoints;
                 resized++;
-                changed = true;
             }
             catch (COMException)
             {
@@ -90,10 +89,14 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
             }
         }
 
-        var message = resized > 0
-            ? $"已统一 {resized} 张嵌入式图片的宽度为 {options.WidthCm:0.##} 厘米"
-              + (skippedSmall > 0 ? $"（{skippedSmall} 张小图未放大）" : string.Empty)
-            : "图片宽度已符合要求，文件未改动";
+        var details = new List<string>();
+        if (resized > 0) details.Add($"统一 {resized} 张嵌入式图片宽度为 {options.WidthCm:0.##} 厘米");
+        if (aspectAdjusted > 0) details.Add($"锁定 {aspectAdjusted} 张图片的纵横比");
+        if (skippedSmall > 0) details.Add($"{skippedSmall} 张小图未放大");
+        var changed = resized > 0 || aspectAdjusted > 0;
+        var message = changed
+            ? "已" + string.Join("，", details)
+            : "图片宽度与纵横比已符合要求，文件未改动";
         return WordFormattingRunner.Finish(doc, changed, message, "图片宽度已符合要求，文件未改动", context, trackRevisions);
     }
 }

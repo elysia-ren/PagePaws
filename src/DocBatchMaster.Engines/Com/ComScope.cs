@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Runtime.InteropServices;
 
 namespace DocBatchMaster.Engines.Com;
@@ -22,6 +23,31 @@ internal sealed class ComScope
     public T? UseOrNull<T>(T? rcw)
         where T : class
         => rcw is null ? null : Use(rcw);
+
+    /// <summary>枚举 COM 集合，并在枚举结束后释放枚举器自身的 RCW。</summary>
+    public IEnumerable<T> Enumerate<T>(IEnumerable collection)
+        where T : class
+    {
+        var enumerator = collection.GetEnumerator();
+        try
+        {
+            while (enumerator.MoveNext())
+            {
+                if (enumerator.Current is T item) yield return item;
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (Marshal.IsComObject(enumerator)) Marshal.FinalReleaseComObject(enumerator);
+            }
+            catch (Exception)
+            {
+                // 枚举器可能已经被 GC 或引擎回收
+            }
+        }
+    }
 
     public void ReleaseAll()
     {

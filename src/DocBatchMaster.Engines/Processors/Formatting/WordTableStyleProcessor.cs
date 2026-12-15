@@ -44,14 +44,16 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
                 doc, false, string.Empty, "未找到表格，文件未改动", context, trackRevisions);
         }
 
-        var styleName = ResolveStyleName(rcws, doc, options.TableStyle.Trim());
+        var requestedStyle = options.TableStyle.Trim();
+        var styleName = ResolveStyleName(rcws, doc, requestedStyle);
         if (styleName is null)
         {
             return ProcessResult.Fail(
-                $"找不到表格样式「{options.TableStyle.Trim()}」；请使用本机 Word / WPS 中存在的表格样式名（如 网格型 / Table Grid）");
+                $"找不到表格样式「{requestedStyle}」；请使用本机 Word / WPS 中存在的表格样式名（如 网格型 / Table Grid）");
         }
 
         var changed = 0;
+        var failed = 0;
         for (var i = 1; i <= tables.Count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -78,11 +80,21 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
                     table.set_Style(ref styleObject);
                     changed++;
                 }
-                catch (COMException) { /* 跳过这个表格 */ }
+                catch (COMException)
+                {
+                    failed++;
+                }
             }
         }
 
-        var message = $"已统一 {changed} 个表格的样式为「{styleName}」";
+        if (changed == 0 && failed > 0)
+        {
+            return ProcessResult.Fail(
+                $"无法把表格样式设为「{requestedStyle}」，请换一个本机 Word / WPS 支持的表格样式名");
+        }
+
+        var message = $"已统一 {changed} 个表格的样式为「{styleName}」"
+            + (failed > 0 ? $"（{failed} 个表格设置失败）" : string.Empty);
         return WordFormattingRunner.Finish(
             doc, changed > 0, message, $"表格样式已符合要求（{styleName}），文件未改动", context, trackRevisions);
     }
@@ -119,7 +131,7 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
             catch (COMException) { /* 个别样式读不到名字就跳过 */ }
         }
 
-        // 有些引擎的样式集合不包含内置表格样式名，直接试赋值由调用方验证
+        // 找不到时由调用方报错；不把未知名字直接交给引擎，避免某些引擎静默接受。
         return null;
     }
 

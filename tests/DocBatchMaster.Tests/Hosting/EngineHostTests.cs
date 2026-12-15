@@ -259,12 +259,14 @@ public sealed class EngineHostTests
         await client.GetEngineInfoAsync();
         var hostPid = client.HostProcessId!.Value;
 
+        var requestWritten = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.RequestWritten += _ => requestWritten.TrySetResult(true);
         var inflight = client.ExecuteAsync(
             "word.deep_replace",
             typeof(DocBatchMaster.Engines.Processors.DocEngine.ReplaceOptions),
             new DocBatchMaster.Engines.Processors.DocEngine.ReplaceOptions { FindText = "ALPHA_TOKEN", ReplaceText = "BETA_TOKEN" },
             Context(path));
-        await Task.Delay(80);
+        await requestWritten.Task.WaitAsync(TimeSpan.FromSeconds(10));
         System.Diagnostics.Process.GetProcessById(hostPid).Kill(entireProcessTree: true);
 
         var error = await Assert.ThrowsAsync<EngineHostException>(() => inflight);

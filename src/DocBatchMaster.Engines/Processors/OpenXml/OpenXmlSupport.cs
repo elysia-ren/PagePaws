@@ -9,7 +9,7 @@ namespace DocBatchMaster.Engines.Processors.OpenXml;
 
 /// <summary>
 /// 操作范围标记。整包校验以“编辑前后错误差异”为主；这里保留操作类型，
-/// 用于自定义属性整部件删除后的结构检查及诊断。
+/// 用于按范围保存根元素、自定义属性整部件删除后的结构检查及诊断。
 /// </summary>
 [Flags]
 internal enum OpenXmlValidationScope
@@ -42,7 +42,7 @@ internal static class OpenXmlSupport
         };
     }
 
-    /// <summary>兼容旧调用：默认只校验正文主部件。</summary>
+    /// <summary>兼容旧调用：按正文编辑处理（保存正文根元素并做整包错误差异校验）。</summary>
     public static ProcessResult Edit(
         string path,
         Func<WordprocessingDocument, (ProcessResult Result, bool Modified)> body,
@@ -79,6 +79,9 @@ internal static class OpenXmlSupport
         var fullPath = Path.GetFullPath(path);
         var directory = Path.GetDirectoryName(fullPath)!;
         var tempPath = Path.Combine(directory, "." + Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        // 先留一份与临时文件完全相同的编辑前快照；只有确实修改时才对它做整包校验，
+        // 这样“未命中内容”的 OpenXML 步骤不会平白承担一次全包校验，也不依赖原路径后续是否被外部改动。
+        var baselinePath = Path.Combine(directory, "." + Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".baseline.tmp");
         var committed = false;
         try
         {
@@ -87,9 +90,7 @@ internal static class OpenXmlSupport
             var tempAttributes = File.GetAttributes(tempPath);
             if ((tempAttributes & FileAttributes.ReadOnly) != 0)
                 File.SetAttributes(tempPath, tempAttributes & ~FileAttributes.ReadOnly);
-
-            // 基线必须来自同一份临时文件在编辑前的状态，不能等编辑后再去读可能已被其他程序改写的原路径。
-            var baselineErrors = CapturePackageErrors(tempPath, token);
+            File.Copy(tempPath, baselinePath, overwrite: false);
 
             ProcessResult result;
             using (var document = WordprocessingDocument.Open(
@@ -109,6 +110,7 @@ internal static class OpenXmlSupport
             }
 
             token.ThrowIfCancellationRequested();
+            var baselineErrors = CapturePackageErrors(baselinePath, token);
             afterTempSaved?.Invoke(tempPath);
 
             if (ValidateSavedPackage(tempPath, validationScope, baselineErrors, token) is { } packageProblem)
@@ -155,6 +157,7 @@ internal static class OpenXmlSupport
         }
         finally
         {
+            TryDelete(baselinePath);
             if (!committed) TryDelete(tempPath);
         }
     }

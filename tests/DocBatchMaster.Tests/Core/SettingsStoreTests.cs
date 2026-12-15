@@ -50,6 +50,25 @@ public sealed class SettingsStoreTests
     }
 
     [Fact]
+    public void 保存成功后不残留临时文件()
+    {
+        var path = TempPath();
+        try
+        {
+            var store = new SettingsStore(path);
+            Assert.True(store.Save(new AppSettings()));
+
+            Assert.DoesNotContain(
+                Directory.EnumerateFiles(Path.GetDirectoryName(path)!),
+                file => file.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Fact]
     public void 文件损坏时回落到默认值而不抛异常()
     {
         var path = TempPath();

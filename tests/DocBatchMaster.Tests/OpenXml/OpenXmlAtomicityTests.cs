@@ -59,6 +59,21 @@ public sealed class OpenXmlAtomicityTests
     }
 
     [Fact]
+    public void NoOpEditLeavesNoSnapshotOrTempFiles()
+    {
+        using var folder = new TempFolder().Create();
+        var path = MakeDocx(folder);
+        var before = File.ReadAllBytes(path);
+
+        var result = OpenXmlSupport.Edit(path, _ => (ProcessResult.Ok("未改动"), false),
+            OpenXmlValidationScope.MainDocument, CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.DoesNotContain(Directory.EnumerateFiles(folder.FullPath), f => f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task WpsLikeHistoricalStylesErrorDoesNotBlockMainDocumentReplace()
     {
         using var folder = new TempFolder().Create();

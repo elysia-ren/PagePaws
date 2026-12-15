@@ -16,7 +16,7 @@ public sealed class EngineProbeTests(ITestOutputHelper output)
 
         Assert.Equal(probe.ServerForThisProcess is not null, probe.Available);
         Assert.Equal(EngineProbeResult.IsWpsServer(probe.ServerForThisProcess), probe.IsWps);
-        Assert.Equal(!probe.Available && probe.Server64 is not null, probe.NeedsOtherBitness);
+        Assert.Equal(!probe.Available && probe.ServerForOtherBitness is not null, probe.NeedsOtherBitness);
 
         var other = probe.ServerForOtherBitness;
         Assert.Equal(

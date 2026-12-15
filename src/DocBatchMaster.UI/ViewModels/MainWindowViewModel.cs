@@ -212,7 +212,12 @@ public partial class MainWindowViewModel : ObservableObject
         try
         {
             var excluded = string.IsNullOrWhiteSpace(OutputDirectory) ? null : OutputDirectory;
-            var collected = FileCollector.Collect(list, GetAllowedExtensions(), excluded);
+            var skipped = new List<(string Path, string Reason)>();
+            var collected = FileCollector.Collect(
+                list,
+                GetAllowedExtensions(),
+                excluded,
+                onSourceSkipped: (path, reason) => skipped.Add((path, reason)));
             var added = 0;
             foreach (var input in collected)
             {
@@ -220,9 +225,13 @@ public partial class MainWindowViewModel : ObservableObject
                 Files.Add(new FileEntryViewModel(input));
                 added++;
             }
-            StatusText = added > 0
+            foreach (var item in skipped)
+                Log.Warning("跳过无法确认真实位置的源文件 {Path}：{Reason}", item.Path, item.Reason);
+            var message = added > 0
                 ? $"已加入 {added} 个文件，共 {Files.Count} 个"
                 : "没有找到可处理的文档（或文件已在列表中）";
+            if (skipped.Count > 0) message += $"；跳过 {skipped.Count} 个无法确认位置的文件";
+            StatusText = message;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

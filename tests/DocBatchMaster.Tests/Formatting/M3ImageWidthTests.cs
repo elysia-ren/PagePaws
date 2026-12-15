@@ -133,6 +133,39 @@ public sealed class M3ImageWidthTests(EngineTestFixture engine)
     }
 
     [Fact]
+    public async Task ImageWidth_ReportsAspectRatioOnlyChangeInsteadOfUnchanged()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "small-images.docx");
+        var png = Path.Combine(folder.FullPath, "dot.png");
+        File.WriteAllBytes(png, EngineDocBuilder.OnePixelPng());
+        EngineDocBuilder.Build(engine.Host, path, doc =>
+        {
+            doc.Content.Text = "小图一：";
+            for (var i = 0; i < 2; i++)
+            {
+                dynamic range = doc.Content;
+                range.Collapse(0);
+                dynamic picture = doc.InlineShapes.AddPicture(png, false, true, range);
+                picture.LockAspectRatio = 0;
+                picture.Width = 40f;
+                picture.Height = 20f;
+                if (i == 0) range.InsertAfter("\r小图二：");
+            }
+        });
+
+        var result = await ((IFileProcessor)engine.ImageWidth).ExecuteAsync(
+            new ImageWidthOptions { WidthCm = 10 }, Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Contains("锁定 2 张图片", result.Message);
+        Assert.DoesNotContain("文件未改动", result.Message);
+        Assert.All(ReadImages(engine, path), image => Assert.Equal(-1, image.LockAspectRatio));
+    }
+
+    [Fact]
     public async Task ImageWidth_RejectsNonPositiveWidth()
     {
         if (!engine.Available) return;

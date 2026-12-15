@@ -21,8 +21,8 @@ public sealed record EngineProbeResult(string? Server64, string? Server32)
     /// <summary>当前进程会拿到的引擎是不是 WPS。</summary>
     public bool IsWps => IsWpsServer(ServerForThisProcess);
 
-    /// <summary>当前进程看不到引擎，而 32 位进程能看到：应该提示用户改用 x86 版本。</summary>
-    public bool NeedsOtherBitness => !Available && Server64 is not null;
+    /// <summary>当前进程看不到引擎，而另一种位数能看到。</summary>
+    public bool NeedsOtherBitness => !Available && ServerForOtherBitness is not null;
 
     /// <summary>另一种位数的版本会拿到的引擎。</summary>
     public string? ServerForOtherBitness => IntPtr.Size == 8 ? Server32 : Server64;

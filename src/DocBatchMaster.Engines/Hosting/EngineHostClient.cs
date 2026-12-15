@@ -35,6 +35,9 @@ public sealed class EngineHostClient : IDisposable
 
     public string ExecutablePath => _executablePath;
 
+    /// <summary>请求行已写入宿主管道后触发；测试用它精确制造“请求处理中杀掉宿主”的时序。</summary>
+    internal event Action<int>? RequestWritten;
+
     public int? HostProcessId
     {
         get
@@ -118,6 +121,7 @@ public sealed class EngineHostClient : IDisposable
         try
         {
             await WriteLineAsync(EngineHostJson.Serialize(request)).ConfigureAwait(false);
+            RequestWritten?.Invoke(requestId);
         }
         catch
         {
@@ -336,6 +340,7 @@ public sealed class EngineHostClient : IDisposable
 
         if (process is { HasExited: false })
         {
+            var lockAcquired = false;
             try
             {
                 var shutdown = EngineHostJson.Serialize(new EngineHostRequest
@@ -343,16 +348,22 @@ public sealed class EngineHostClient : IDisposable
                     Id = Interlocked.Increment(ref _nextId),
                     Op = "shutdown",
                 });
-                _writeLock.Wait(300);
+                lockAcquired = _writeLock.Wait(300);
                 try
                 {
-                    _writer?.WriteLine(shutdown);
-                    _writer?.Flush();
+                    if (lockAcquired)
+                    {
+                        _writer?.WriteLine(shutdown);
+                        _writer?.Flush();
+                    }
                 }
                 finally
                 {
-                    try { _writeLock.Release(); }
-                    catch (ObjectDisposedException) { /* 已释放 */ }
+                    if (lockAcquired)
+                    {
+                        try { _writeLock.Release(); }
+                        catch (ObjectDisposedException) { /* 已释放 */ }
+                    }
                 }
                 if (!process.WaitForExit(1500)) process.Kill();
             }

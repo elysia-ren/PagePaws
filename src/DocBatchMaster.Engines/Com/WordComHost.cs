@@ -368,9 +368,9 @@ public sealed class WordComHost : IDisposable
     }
 
     /// <summary>
-    /// 找引擎激活之后新出现的引擎进程（优先认命令行带 /Automation 的进程；
-    /// 拿不到命令行或命令行不含 automation 时，用启动时间 + 同会话 + 无可见主窗口做保守兜底）。
-    /// 留最多 4 秒余量；找不到就返回空列表（这种情况下没有强杀兜底）。
+    /// 找引擎激活之后新出现的引擎进程，只认命令行带 /Automation 的进程；
+    /// WMI 不可用、拿不到命令行或命令行不含 automation 时返回空列表，由上层拒绝启动。
+    /// 启动时间也参与判断，防止 PID 复用或认领已有进程。留最多 4 秒余量。
     /// 一次激活可能新增不止一个进程（WPS 就会同时起两个），全部认领、退出时一并清理。
     /// </summary>
     private static List<OwnedProcess> FindOwnedProcesses(HashSet<int> before, DateTime activatedAtUtc)
@@ -446,16 +446,14 @@ public sealed class WordComHost : IDisposable
         private readonly Process _process;
         public int Id { get; }
         public bool IsWps { get; }
-        public bool CommandLineVerified { get; }
         private DateTime StartTimeUtc { get; }
 
-        private OwnedProcess(Process process, DateTime startTimeUtc, bool commandLineVerified)
+        private OwnedProcess(Process process, DateTime startTimeUtc)
         {
             _process = process;
             Id = process.Id;
             IsWps = process.ProcessName.Equals("wps", StringComparison.OrdinalIgnoreCase);
             StartTimeUtc = startTimeUtc;
-            CommandLineVerified = commandLineVerified;
         }
 
         public bool HasExited
@@ -485,7 +483,7 @@ public sealed class WordComHost : IDisposable
                             if (Convert.ToString(row["CommandLine"]) is { } commandLine
                                 && commandLine.Contains("automation", StringComparison.OrdinalIgnoreCase))
                             {
-                                return new OwnedProcess(process, startTimeUtc, commandLineVerified: true);
+                                return new OwnedProcess(process, startTimeUtc);
                             }
                         }
                     }

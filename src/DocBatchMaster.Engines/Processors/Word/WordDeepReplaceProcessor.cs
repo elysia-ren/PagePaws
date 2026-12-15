@@ -84,7 +84,7 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
 
                 // 1) 所有文字故事：正文、脚注、尾注、批注、页眉页脚、文本框（用 foreach + NextStoryRange 串联）
                 var stories = rcws.Use(doc.StoryRanges);
-                foreach (Word.Range story in stories)
+                foreach (var story in rcws.Enumerate<Word.Range>(stories))
                 {
                     token.ThrowIfCancellationRequested();
                     var current = rcws.Use(story);

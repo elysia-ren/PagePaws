@@ -8,10 +8,12 @@ public static class FileCollector
     /// <param name="droppedPaths">用户拖入或选择的路径，文件和文件夹都行。</param>
     /// <param name="allowedExtensions">要收的扩展名。</param>
     /// <param name="excludedDirectory">输出目录。落在里面的文件不收，避免把上一次的产物再处理一遍。</param>
+    /// <param name="onSourceSkipped">单个源文件无法确认物理身份时回调（路径, 原因）；该文件会被跳过，不影响其他文件。</param>
     public static IReadOnlyList<BatchInput> Collect(
         IEnumerable<string> droppedPaths,
         IReadOnlySet<string> allowedExtensions,
-        string? excludedDirectory = null)
+        string? excludedDirectory = null,
+        Action<string, string>? onSourceSkipped = null)
     {
         var wanted = new HashSet<string>(allowedExtensions, StringComparer.OrdinalIgnoreCase);
         ResolvedPath? excluded = null;
@@ -28,7 +30,10 @@ public static class FileCollector
         {
             var full = PathNormalizer.Normalize(source);
             if (!PathIdentity.TryResolveExisting(full, out var resolved, out var resolveError))
-                throw new IOException("无法确认文件真实位置：" + resolveError);
+            {
+                onSourceSkipped?.Invoke(full, resolveError);
+                return;
+            }
             // 有文件身份时优先按卷 + File ID 去重；拿不到 File ID 才退回规范化物理路径。
             var identityKey = resolved.Identity is { } identity
                 ? $"id:{identity.VolumeSerialNumber}:{identity.FileIdLow}:{identity.FileIdHigh}"

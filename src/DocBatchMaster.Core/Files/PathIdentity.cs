@@ -147,7 +147,7 @@ public static class PathIdentity
     /// <summary>
     /// 输出目录守卫：输出目录不能是源文件所在目录或其物理上级，也不能经 Junction/符号链接
     /// 与源文件所在目录相同。输出目录位于源目录内部（普通子目录）是允许的。
-    /// 无法取得真实物理路径或身份时拒绝启动批次，不静默退回纯字符串比较。
+    /// 无法取得最终物理路径时拒绝启动批次；File ID 不可用时按物理路径做降级比较。
     /// </summary>
     public static string? ValidateOutputIsolation(string outputRootDir, IEnumerable<string> sourceFiles)
     {

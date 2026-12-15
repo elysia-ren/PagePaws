@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text;
 
 namespace DocBatchMaster.Core.Settings;
 
@@ -38,18 +39,28 @@ public sealed class SettingsStore
     /// <summary>先写临时文件再替换，避免写到一半崩溃留下损坏的 settings.json。成功返回 true。</summary>
     public bool Save(AppSettings settings)
     {
+        var temporary = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             var directory = Path.GetDirectoryName(FilePath);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            var temporary = FilePath + ".tmp";
-            File.WriteAllText(temporary, JsonSerializer.Serialize(settings, JsonOptions));
+            var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(settings, JsonOptions));
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
             File.Move(temporary, FilePath, overwrite: true);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return false;
+        }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (Exception) { /* 临时文件清理失败不影响本次结果 */ }
         }
     }
 

@@ -1,5 +1,6 @@
 using DocBatchMaster.Core.Files;
 using DocBatchMaster.Core.Interfaces;
+using Serilog;
 
 namespace DocBatchMaster.Core.Pipeline;
 
@@ -85,9 +86,19 @@ public sealed class BatchPipelineExecutor
         try
         {
             var requestedPath = Path.GetFullPath(Path.Combine(outputRoot, input.RelativePath));
+            if (!PathIdentity.IsSameOrInside(requestedPath, outputRoot))
+                return new FileBatchResult(input, FileOutcome.Failed, "输出路径超出输出目录，已拒绝写入", null);
             workingPath = PathNormalizer.UniquePath(requestedPath);
             Directory.CreateDirectory(Path.GetDirectoryName(workingPath)!);
             File.Copy(input.SourcePath, workingPath, overwrite: false);     // 唯一路径，不会覆盖已有结果/手工文件
+            // 复制前已经校验过一次；复制后再核对实际输出根，若竞态期间被换成源目录/上级，
+            // 清理刚创建的文件并失败，避免把产物留在源目录里。
+            var postCopyProblem = PathIdentity.ValidateOutputIsolation(outputRoot, [input.SourcePath]);
+            if (postCopyProblem is not null)
+            {
+                TryDelete(workingPath);
+                return new FileBatchResult(input, FileOutcome.Failed, "输出目录安全校验失败：" + postCopyProblem, null);
+            }
             // File.Copy 会保留源文件的只读属性；工作副本必须可写，否则后续处理器保存会失败。
             var workingAttributes = File.GetAttributes(workingPath);
             if ((workingAttributes & FileAttributes.ReadOnly) != 0)
@@ -144,12 +155,25 @@ public sealed class BatchPipelineExecutor
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            Log.Warning(ex, "处理文件异常：{File}", input.SourcePath);
             var reason = ex is IOException ? "文件无法读取或被占用" : ex.Message;
             return new FileBatchResult(input, FileOutcome.Failed, reason, context?.WorkingPath ?? workingPath);
         }
         catch (OperationCanceledException)
         {
             return new FileBatchResult(input, FileOutcome.Cancelled, "已取消", context?.WorkingPath ?? workingPath);
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (Exception)
+        {
+            // 清理失败不掩盖安全校验失败本身
         }
     }
 }

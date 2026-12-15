@@ -254,6 +254,8 @@ public sealed class WordComHost : IDisposable
         Engine = new EngineInfo(product, version, owned.Count > 0 ? owned[0].Id : 0);
         if (owned.Count == 0)
             Log?.Invoke("激活后未发现新的自动化进程：引擎可能复用了已存在的实例。");
+        else if (owned.Any(p => !p.CommandLineVerified))
+            Log?.Invoke("部分引擎进程按“启动时间 + 同会话 + 无可见主窗口”辅助认领（WMI 不可用或命令行不含 automation），将一并纳入看门狗与 JobObject 生命周期管理。");
 
         // WPS 有关闭最后一个文档就退出的行为：留一个隐藏的空文档占位，批次里才能连续处理多个文件。
         // 这个文档只在 Exit 时由 Quit 一起丢弃（不保存）。
@@ -340,14 +342,16 @@ public sealed class WordComHost : IDisposable
     }
 
     /// <summary>
-    /// 找引擎激活之后新出现的 /Automation 进程。留 2 秒余量；找不到就返回空列表（这种情况下没有强杀兜底）。
+    /// 找引擎激活之后新出现的引擎进程（优先认命令行带 /Automation 的进程；
+    /// 拿不到命令行或命令行不含 automation 时，用启动时间 + 同会话 + 无可见主窗口做保守兜底）。
+    /// 留最多 4 秒余量；找不到就返回空列表（这种情况下没有强杀兜底）。
     /// 一次激活可能新增不止一个进程（WPS 就会同时起两个），全部认领、退出时一并清理。
     /// </summary>
     private static List<OwnedProcess> FindOwnedProcesses(HashSet<int> before, DateTime activatedAtUtc)
     {
         var found = new List<OwnedProcess>();
         var seen = new HashSet<int>(before);
-        for (var attempt = 0; attempt < 20; attempt++)
+        for (var attempt = 0; attempt < 40; attempt++)
         {
             foreach (var name in EngineProcessNames)
             {
@@ -416,14 +420,16 @@ public sealed class WordComHost : IDisposable
         private readonly Process _process;
         public int Id { get; }
         public bool IsWps { get; }
+        public bool CommandLineVerified { get; }
         private DateTime StartTimeUtc { get; }
 
-        private OwnedProcess(Process process, DateTime startTimeUtc)
+        private OwnedProcess(Process process, DateTime startTimeUtc, bool commandLineVerified)
         {
             _process = process;
             Id = process.Id;
             IsWps = process.ProcessName.Equals("wps", StringComparison.OrdinalIgnoreCase);
             StartTimeUtc = startTimeUtc;
+            CommandLineVerified = commandLineVerified;
         }
 
         public bool HasExited
@@ -432,8 +438,10 @@ public sealed class WordComHost : IDisposable
         }
 
         /// <summary>
-        /// 只认命令行里带 automation 的进程：那是 COM 替我们启动的实例，不可能是用户自己双击打开的窗口。
-        /// 证据不足时返回 null：宁可放弃强杀兜底，也不冒误杀用户窗口的风险。
+        /// 首先认命令行里带 automation 的进程：那是 COM 替我们启动的实例。
+        /// 如果 WMI 不可用（精简系统 / WMI 服务被禁）或命令行不含 automation（新版 WPS 的子进程），
+        /// 则退而用：同一用户会话、激活后才启动、没有可见主窗口。这样既能在 WMI 缺失时保住
+        /// 看门狗与 JobObject 兜底，又尽量不误认用户自己打开的引擎窗口。
         /// </summary>
         public static OwnedProcess? TryCreate(Process process, DateTime activatedAtUtc)
         {
@@ -441,25 +449,38 @@ public sealed class WordComHost : IDisposable
             {
                 var startTimeUtc = process.StartTime.ToUniversalTime();
                 if (startTimeUtc < activatedAtUtc.AddSeconds(-2)) return null;      // 激活之前就存在的进程不是我们启动的
-                using var searcher = new ManagementObjectSearcher($"SELECT CommandLine FROM Win32_Process WHERE ProcessId = {process.Id}");
-                using var rows = searcher.Get();
-                foreach (ManagementObject row in rows)
+                try
                 {
-                    using (row)
+                    using var searcher = new ManagementObjectSearcher($"SELECT CommandLine FROM Win32_Process WHERE ProcessId = {process.Id}");
+                    using var rows = searcher.Get();
+                    foreach (ManagementObject row in rows)
                     {
-                        if (Convert.ToString(row["CommandLine"]) is { } commandLine
-                            && commandLine.Contains("automation", StringComparison.OrdinalIgnoreCase))
+                        using (row)
                         {
-                            return new OwnedProcess(process, startTimeUtc);
+                            if (Convert.ToString(row["CommandLine"]) is { } commandLine
+                                && commandLine.Contains("automation", StringComparison.OrdinalIgnoreCase))
+                            {
+                                return new OwnedProcess(process, startTimeUtc, commandLineVerified: true);
+                            }
                         }
                     }
                 }
+                catch (Exception ex) when (ex is ManagementException or InvalidOperationException or Win32Exception)
+                {
+                    // WMI 不可用：走下面的启动时间 + 无主窗口兜底
+                }
+
+                // 保守兜底：同一会话、激活后新出现、没有可见主窗口的 WINWORD/wps。
+                // 用户自己双击打开的 Word/WPS 通常已有主窗口；真正拿不到任何证据时仍不认领。
+                var currentSession = Process.GetCurrentProcess().SessionId;
+                if (process.SessionId != currentSession) return null;
+                if (process.MainWindowHandle != IntPtr.Zero) return null;
+                return new OwnedProcess(process, startTimeUtc, commandLineVerified: false);
             }
-            catch (Exception ex) when (ex is ManagementException or InvalidOperationException or Win32Exception)
+            catch (Exception ex) when (ex is ManagementException or InvalidOperationException or Win32Exception or NotSupportedException)
             {
-                // 拿不到命令行就不认这个进程
+                return null;
             }
-            return null;
         }
 
         public bool WaitForExit(TimeSpan timeout)

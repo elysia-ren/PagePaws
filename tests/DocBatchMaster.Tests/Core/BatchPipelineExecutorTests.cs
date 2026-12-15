@@ -87,6 +87,29 @@ public sealed class BatchPipelineExecutorTests
         Assert.True(File.Exists(Path.Combine(output, "子目录", "b.docx")));
     }
 
+    [Fact]
+    public async Task SameStemDifferentExtensionInputsDoNotOverwriteEachOthersConvertedOutput()
+    {
+        using var folder = new TempFolder().Create();
+        var doc = folder.File("合同.doc", "old-doc");
+        var docx = folder.File("合同.docx", "original-docx");
+        var saveAs = new FakeProcessor("t.saveas", context =>
+        {
+            var target = Path.ChangeExtension(context.WorkingPath, ".docx");
+            File.WriteAllText(target, "converted-from-doc");
+            return ProcessResult.Ok("converted", target);
+        }, [".doc"]);
+
+        var summary = await Run(folder, [Step(saveAs), Step(Ok())], [doc, docx]);
+
+        Assert.Equal(2, summary.Results.Count);
+        Assert.All(summary.Results, result => Assert.Equal(FileOutcome.Success, result.Outcome));
+        Assert.Equal("converted-from-doc", await File.ReadAllTextAsync(Path.Combine(folder.Folder("Output"), "合同.docx")));
+        Assert.Equal("original-docx", await File.ReadAllTextAsync(Path.Combine(folder.Folder("Output"), "合同_2.docx")));
+        Assert.Equal("old-doc", await File.ReadAllTextAsync(doc));
+        Assert.Equal("original-docx", await File.ReadAllTextAsync(docx));
+    }
+
     // ---- 跳过与失败 ----
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DocBatchMaster.Core;
@@ -40,6 +41,11 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly EngineHostRouter _router;
     private readonly List<IFileProcessor> _allProcessors;
     private readonly HashSet<string> _fileKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Queue<ResultEntryViewModel> _pendingResults = new();
+    private readonly List<ResultEntryViewModel> _allResultEntries = new();
+    private DispatcherTimer? _resultFlushTimer;
+    private bool _acceptProgress;
+    private const int MaxDisplayedResults = 500;
     private CancellationTokenSource? _cancellation;
 
     public ObservableCollection<FileEntryViewModel> Files { get; } = new();
@@ -355,11 +361,15 @@ public partial class MainWindowViewModel : ObservableObject
             }
         }
 
+        _acceptProgress = false;
+        StopResultFlush();
         Results.Clear();
+        _allResultEntries.Clear();
         ProgressValue = 0;
         ProgressMaximum = Math.Max(1, inputs.Count);
         IsRunning = true;
         _cancellation = new CancellationTokenSource();
+        _acceptProgress = true;
         var startedAt = DateTime.Now;
         try
         {
@@ -368,8 +378,15 @@ public partial class MainWindowViewModel : ObservableObject
             var progress = new Progress<BatchProgress>(OnProgress);
             var summary = await _executor.ExecuteBatchAsync(inputs, steps, outputRoot, progress, _cancellation.Token);
 
+            _acceptProgress = false;
+            StopResultFlush();
+            _allResultEntries.Clear();
+            foreach (var result in summary.Results) _allResultEntries.Add(new ResultEntryViewModel(result));
             Results.Clear();
-            foreach (var result in summary.Results) Results.Add(new ResultEntryViewModel(result));
+            var firstDisplayed = Math.Max(0, _allResultEntries.Count - MaxDisplayedResults);
+            for (var i = firstDisplayed; i < _allResultEntries.Count; i++) Results.Add(_allResultEntries[i]);
+            if (summary.Results.Count > MaxDisplayedResults)
+                Log.Information("结果共 {Count} 条，界面仅显示最近 {Max} 条（完整结果已写入报告）", summary.Results.Count, MaxDisplayedResults);
             ProgressValue = summary.Results.Count;
 
             var reportPath = BatchReportWriter.Write(outputRoot, summary.Results, startedAt);
@@ -390,6 +407,8 @@ public partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
+            _acceptProgress = false;
+            StopResultFlush();
             _cancellation?.Dispose();
             _cancellation = null;
             IsRunning = false;
@@ -398,11 +417,40 @@ public partial class MainWindowViewModel : ObservableObject
 
     private void OnProgress(BatchProgress progress)
     {
+        if (!_acceptProgress) return;
         ProgressValue = progress.CurrentIndex;
         ProgressMaximum = progress.TotalCount;
         var entry = new ResultEntryViewModel(progress.Result);
-        Results.Add(entry);
+        _allResultEntries.Add(entry);
+        _pendingResults.Enqueue(entry);
+        if (_resultFlushTimer is null)
+        {
+            _resultFlushTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            _resultFlushTimer.Tick += OnResultFlushTick;
+        }
+        if (!_resultFlushTimer.IsEnabled) _resultFlushTimer.Start();
         StatusText = $"{progress.CurrentIndex}/{progress.TotalCount}：{entry.RelativePath} —— {entry.OutcomeLabel}";
+    }
+
+    private void OnResultFlushTick(object? sender, EventArgs e)
+    {
+        if (!_acceptProgress)
+        {
+            StopResultFlush();
+            return;
+        }
+        while (_pendingResults.Count > 0)
+        {
+            Results.Add(_pendingResults.Dequeue());
+            while (Results.Count > MaxDisplayedResults) Results.RemoveAt(0);
+        }
+        _resultFlushTimer?.Stop();
+    }
+
+    private void StopResultFlush()
+    {
+        _resultFlushTimer?.Stop();
+        _pendingResults.Clear();
     }
 
     private static string? ValidateStepOptions(object options) => options switch
@@ -457,7 +505,7 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void CopyFailures()
     {
-        var failures = Results
+        var failures = _allResultEntries
             .Where(r => r.Outcome == FileOutcome.Failed)
             .Select(r => $"{r.RelativePath}：{r.Message}")
             .ToList();

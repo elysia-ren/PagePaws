@@ -84,4 +84,17 @@ public sealed class FileCollectorTests
 
         Assert.Empty(inputs);
     }
+
+    [Fact]
+    public void SameStemWithDifferentExtensionsInOneFolderGetsADistinctName()
+    {
+        using var folder = new TempFolder().Create();
+        var doc = folder.File("合同.doc");
+        var docx = folder.File("合同.docx");
+
+        var inputs = FileCollector.Collect([doc, docx], WordDocs);
+
+        Assert.Equal(new[] { "合同.doc", "合同_2.docx" }, inputs.Select(i => i.RelativePath).ToArray());
+        Assert.Equal(new[] { doc, docx }.Select(Path.GetFullPath).ToArray(), inputs.Select(i => i.SourcePath).ToArray());
+    }
 }

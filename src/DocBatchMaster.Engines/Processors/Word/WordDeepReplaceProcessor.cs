@@ -25,6 +25,7 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
 {
     private const int MsoGroup = 6;      // Office.MsoShapeType.msoGroup
     private const int MsoCanvas = 20;    // Office.MsoShapeType.msoCanvas
+    private const int MaxShapeDepth = 16; // 防止损坏/恶意文档的深层嵌套或循环引用把宿主递归到栈溢出
     private const string SentinelPassword = "dbm-no-prompt";
 
     private static readonly Word.WdHeaderFooterIndex[] HeaderFooterKinds =
@@ -185,7 +186,7 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
             {
                 object key = i;
                 var shape = rcws.Use(shapes.get_Item(ref key));
-                ReplaceInShape(rcws, shape, options, ref hit, token);
+                ReplaceInShape(rcws, shape, options, ref hit, token, 0);
             }
             catch (COMException)
             {
@@ -195,20 +196,22 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
     }
 
     private static void ReplaceInShape(
-        ComScope rcws, Word.Shape shape, ReplaceOptions options, ref bool hit, CancellationToken token)
+        ComScope rcws, Word.Shape shape, ReplaceOptions options, ref bool hit, CancellationToken token, int depth)
     {
+        if (depth > MaxShapeDepth) return;
+
         int type;
         try { type = (int)shape.Type; }
         catch (COMException) { return; }
 
         if (type == MsoGroup)
         {
-            ReplaceInChildren(rcws, shape.GroupItems, options, ref hit, token, isGroup: true);
+            ReplaceInChildren(rcws, shape.GroupItems, options, ref hit, token, isGroup: true, depth: depth + 1);
             return;
         }
         if (type == MsoCanvas)
         {
-            ReplaceInChildren(rcws, shape.CanvasItems, options, ref hit, token, isGroup: false);
+            ReplaceInChildren(rcws, shape.CanvasItems, options, ref hit, token, isGroup: false, depth: depth + 1);
             return;
         }
 
@@ -222,7 +225,7 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
     }
 
     private static void ReplaceInChildren(
-        ComScope rcws, object childrenObject, ReplaceOptions options, ref bool hit, CancellationToken token, bool isGroup)
+        ComScope rcws, object childrenObject, ReplaceOptions options, ref bool hit, CancellationToken token, bool isGroup, int depth)
     {
         if (isGroup)
         {
@@ -233,7 +236,7 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
                 try
                 {
                     object key = i;
-                    ReplaceInShape(rcws, rcws.Use(children.get_Item(ref key)), options, ref hit, token);
+                    ReplaceInShape(rcws, rcws.Use(children.get_Item(ref key)), options, ref hit, token, depth);
                 }
                 catch (COMException) { }
             }
@@ -247,7 +250,7 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
                 try
                 {
                     object key = i;
-                    ReplaceInShape(rcws, rcws.Use(children.get_Item(ref key)), options, ref hit, token);
+                    ReplaceInShape(rcws, rcws.Use(children.get_Item(ref key)), options, ref hit, token, depth);
                 }
                 catch (COMException) { }
             }

@@ -42,13 +42,16 @@ public static class FileCollector
             }
         }
 
-        // 不同目录下的同名文件，输出相对路径必须唯一：自动加序号
+        // 输出相对路径必须唯一，而且同一输出目录下不能有两个文件共用同一个主文件名：
+        // 例如 合同.doc 与 合同.docx 都会派生出 合同.docx / 合同.pdf / 合同_图片，
+        // 如果只按完整文件名去重，先转换出来的 合同.docx 会被后处理的 合同.docx 覆盖。
+        // 因此同一目录下按"主文件名"（不含扩展名）去重，冲突的第二个文件自动加序号。
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var result = new List<BatchInput>(sources.Count);
         foreach (var (source, relative) in sources)
         {
             var candidate = relative;
-            for (var n = 2; !taken.Add(candidate); n++)
+            for (var n = 2; !taken.Add(StemKey(candidate)); n++)
             {
                 var directory = Path.GetDirectoryName(relative) ?? "";
                 candidate = Path.Combine(directory, $"{Path.GetFileNameWithoutExtension(relative)}_{n}{Path.GetExtension(relative)}");
@@ -56,5 +59,11 @@ public static class FileCollector
             result.Add(new BatchInput(source, candidate));
         }
         return result;
+    }
+
+    private static string StemKey(string relativePath)
+    {
+        var directory = Path.GetDirectoryName(relativePath) ?? string.Empty;
+        return Path.Combine(directory, Path.GetFileNameWithoutExtension(relativePath));
     }
 }

@@ -13,21 +13,23 @@ if (Test-Path $OutputRoot) { Remove-Item -Recurse -Force $OutputRoot }
 New-Item -ItemType Directory -Force -Path $appDir,
     (Join-Path $appDir 'hosts\x64'), (Join-Path $appDir 'hosts\x86') | Out-Null
 
-Write-Host '==> 发布界面（x64，框架依赖）'
+Write-Host '==> 发布界面（x64，框架依赖，缺少 .NET 时由安装包自动下载运行时）'
 dotnet publish (Join-Path $root 'src\DocBatchMaster.UI\DocBatchMaster.UI.csproj') `
     -c $Configuration -r win-x64 --self-contained false -o $appDir --nologo
 if ($LASTEXITCODE -ne 0) { throw '界面发布失败' }
 
 Write-Host '==> 发布 x64 引擎宿主（→ Microsoft Word）'
 dotnet publish (Join-Path $root 'src\DocBatchMaster.EngineHost\x64\EngineHost.x64.csproj') `
-    -c $Configuration -o (Join-Path $appDir 'hosts\x64') --nologo
+    -c $Configuration --self-contained false -o (Join-Path $appDir 'hosts\x64') --nologo
 if ($LASTEXITCODE -ne 0) { throw 'EngineHost.x64 发布失败' }
 
 Write-Host '==> 发布 x86 引擎宿主（→ WPS Writer）'
 dotnet publish (Join-Path $root 'src\DocBatchMaster.EngineHost\x86\EngineHost.x86.csproj') `
-    -c $Configuration -o (Join-Path $appDir 'hosts\x86') --nologo
+    -c $Configuration --self-contained false -o (Join-Path $appDir 'hosts\x86') --nologo
 if ($LASTEXITCODE -ne 0) { throw 'EngineHost.x86 发布失败' }
 
+# 发布包不携带调试符号
+Get-ChildItem $appDir -Recurse -Filter '*.pdb' -File | Remove-Item -Force
 Copy-Item (Join-Path $root 'docs\使用说明.md') $appDir -Force
 Copy-Item (Join-Path $root 'README.md') $appDir -Force
 Write-Host "==> 发布目录：$appDir"

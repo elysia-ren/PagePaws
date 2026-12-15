@@ -5,7 +5,7 @@
 - `src/DocBatchMaster.EngineHost/Program.cs` 是唯一的一份源码。
 - `x64/EngineHost.x64.csproj` 编出 `EngineHost.x64.exe`（64 位进程 → 64 位注册表视图 → 微软 Word）。
 - `x86/EngineHost.x86.csproj` 编出 `EngineHost.x86.exe`（32 位进程 → 32 位视图 → WPS Writer）。
-- 框架依赖（`SelfContained=false`）；宿主只做“对一个文件执行一个处理器操作”，不负责复制/串联/报告。
+- 开发与发布均为框架依赖（`SelfContained=false`）；`tools/Publish.ps1` 产出精简安装包，目标机器缺少 .NET 10 Desktop Runtime 时由安装程序自动联网下载官方运行时并静默安装。宿主只做“对一个文件执行一个处理器操作”，不负责复制/串联/报告。
 - UI 里的 `EngineHostRouter` 按 `EngineSelector` 的结果选宿主位数并启动/复用进程；找不到宿主 exe 时给出明确提示，路线 1（文档引擎）步骤不作为可选项列出。
 
 ## 传输

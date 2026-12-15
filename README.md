@@ -49,7 +49,7 @@ dotnet test tests/DocBatchMaster.Tests -a x86   # 单元测试 + WPS Writer 集�
 ```
 
 - 发布目录：`publish/app`（`DocBatchMaster.UI.exe` + `hosts/x64/EngineHost.x64.exe` + `hosts/x86/EngineHost.x86.exe`）；
-- 安装包：`dist/DocBatchMaster-Setup-0.1.0.exe`（约 9 MB，框架依赖，需要本机有 .NET 10 Desktop Runtime）；
+- 安装包：`dist/DocBatchMaster-Setup-0.1.0.exe`（约 9.3 MB，框架依赖：目标机器缺 .NET 10 Desktop Runtime 时，安装程序会自动联网下载微软官方运行时安装包、校验 SHA256 并请求管理员授权安装；已有运行时则直接跳过）；
 - 安装包静默安装/启动/卸载已在本机验证；卸载会清理程序目录以及 `%LocalAppData%\DocBatchMaster`（日志/设置），不删除输出目录里的处理结果。
 - 使用说明见 [docs/使用说明.md](docs/使用说明.md)。
 

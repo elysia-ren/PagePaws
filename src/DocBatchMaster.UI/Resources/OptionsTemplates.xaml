@@ -3,35 +3,42 @@
                     xmlns:opts="clr-namespace:DocBatchMaster.Engines.Processors.DocEngine;assembly=DocBatchMaster.Engines"
                     xmlns:fmt="clr-namespace:DocBatchMaster.Engines.Processors.Formatting;assembly=DocBatchMaster.Engines"
                     xmlns:openxml="clr-namespace:DocBatchMaster.Engines.Processors.OpenXml;assembly=DocBatchMaster.Engines">
-    <!--
-      参数模板：每个处理器的参数类型写一个 DataTemplate（DataType 指向参数类型），
-      步骤卡片里的 ContentControl 会按运行时类型自动套用，不需要在代码里注册表单。
-      启动时 App 会校验：处理器参数类型找不到模板 → 日志里留警告。
-    -->
+
+    <Style x:Key="OptionLabel" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Foreground" Value="#777181" />
+        <Setter Property="Margin" Value="0,0,0,4" />
+    </Style>
+
+    <Style x:Key="OptionInput" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="Padding" Value="9,5" />
+        <Setter Property="FontSize" Value="12.5" />
+    </Style>
 
     <DataTemplate DataType="{x:Type opts:ReplaceOptions}">
         <StackPanel>
-            <TextBlock Text="查找内容" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
-            <TextBlock Text="替换为（留空即删除）" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
-            <CheckBox Content="区分大小写" IsChecked="{Binding MatchCase}" Margin="0,0,0,4" />
-            <CheckBox Content="全字匹配" IsChecked="{Binding MatchWholeWord}" />
+            <TextBlock Text="查找内容" Style="{StaticResource OptionLabel}" />
+            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,9" />
+            <TextBlock Text="替换为" Style="{StaticResource OptionLabel}" />
+            <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,8" />
+            <WrapPanel>
+                <CheckBox Content="区分大小写" IsChecked="{Binding MatchCase}" Margin="0,0,18,0" />
+                <CheckBox Content="全字匹配" IsChecked="{Binding MatchWholeWord}" />
+            </WrapPanel>
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type opts:ToPdfOptions}">
-        <TextBlock Text="将文档导出为 PDF（与文档同名，不含批注和修订标记）。"
-                   Foreground="#6B7280" FontSize="12" TextWrapping="Wrap" />
+        <TextBlock Text="PDF" FontSize="11" Foreground="#8B8596" />
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type fmt:CleanupOptions}">
         <StackPanel>
-            <CheckBox Content="删除空段落（含只有空白字符的段落）" IsChecked="{Binding RemoveEmptyParagraphs}" Margin="0,0,0,4" />
-            <CheckBox Content="删除段首段尾空格/制表符" IsChecked="{Binding TrimEdgeSpaces}" Margin="0,0,0,4" />
-            <CheckBox Content="合并连续空格（多个空格变一个）" IsChecked="{Binding CollapseRepeatedSpaces}" />
-            <TextBlock Text="含图片、形状、域、分页符或分节符的段落会保留不动。"
-                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+            <CheckBox Content="删除空段落" IsChecked="{Binding RemoveEmptyParagraphs}" Margin="0,0,0,6" />
+            <CheckBox Content="删除段首段尾空格" IsChecked="{Binding TrimEdgeSpaces}" Margin="0,0,0,6" />
+            <CheckBox Content="合并连续空格" IsChecked="{Binding CollapseRepeatedSpaces}" />
         </StackPanel>
     </DataTemplate>
 
@@ -40,134 +47,126 @@
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="10" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="中文字体" FontSize="12" Foreground="#6B7280" />
-                    <TextBox Text="{Binding FontNameFarEast, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                    <TextBlock Text="中文字体" Style="{StaticResource OptionLabel}" />
+                    <TextBox Text="{Binding FontNameFarEast, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Text="西文字体" FontSize="12" Foreground="#6B7280" />
-                    <TextBox Text="{Binding FontNameAscii, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                    <TextBlock Text="西文字体" Style="{StaticResource OptionLabel}" />
+                    <TextBox Text="{Binding FontNameAscii, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
                 </StackPanel>
             </Grid>
-            <Grid>
+            <Grid Margin="0,9,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="10" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="字号（磅，0=不改）" FontSize="12" Foreground="#6B7280" />
-                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                    <TextBlock Text="字号（磅）" Style="{StaticResource OptionLabel}" />
+                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Text="首行缩进（字符，0=不改）" FontSize="12" Foreground="#6B7280" />
-                    <TextBox Text="{Binding FirstLineIndentChars, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                    <TextBlock Text="首行缩进（字符）" Style="{StaticResource OptionLabel}" />
+                    <TextBox Text="{Binding FirstLineIndentChars, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
                 </StackPanel>
             </Grid>
-            <TextBlock Text="行距倍数（0=不改；1 / 1.5 / 2 为常用值）" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding LineSpacingMultiple, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
-            <CheckBox Content="跳过标题样式（大纲级别 1–9 的段落）" IsChecked="{Binding SkipHeadingStyles}" />
-            <TextBlock Text="只处理正文与表格段落，不改页眉页脚和文本框。"
-                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+            <TextBlock Text="行距倍数" Style="{StaticResource OptionLabel}" Margin="0,9,0,4" />
+            <TextBox Text="{Binding LineSpacingMultiple, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+            <CheckBox Content="跳过标题样式" IsChecked="{Binding SkipHeadingStyles}" Margin="0,9,0,0" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type fmt:WatermarkOptions}">
         <StackPanel>
-            <TextBlock Text="水印文字（图片路径留空时使用）" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
-            <TextBlock Text="水印图片路径（留空=文字水印）" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding ImagePath, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+            <TextBlock Text="水印文字" Style="{StaticResource OptionLabel}" />
+            <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,8" />
+            <TextBlock Text="图片路径（可选）" Style="{StaticResource OptionLabel}" />
+            <TextBox Text="{Binding ImagePath, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,8" />
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="10" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="字体" FontSize="12" Foreground="#6B7280" />
-                    <TextBox Text="{Binding FontName, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                    <TextBlock Text="字体" Style="{StaticResource OptionLabel}" />
+                    <TextBox Text="{Binding FontName, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Text="字号" FontSize="12" Foreground="#6B7280" />
-                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                    <TextBlock Text="字号" Style="{StaticResource OptionLabel}" />
+                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
                 </StackPanel>
             </Grid>
-            <Grid>
+            <Grid Margin="0,8,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="10" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="旋转角度（度）" FontSize="12" Foreground="#6B7280" />
-                    <TextBox Text="{Binding Rotation, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" />
+                    <TextBlock Text="旋转角度" Style="{StaticResource OptionLabel}" />
+                    <TextBox Text="{Binding Rotation, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Text="图片宽度（页宽 %）" FontSize="12" Foreground="#6B7280" />
-                    <TextBox Text="{Binding ImageWidthPercent, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" />
+                    <TextBlock Text="图片宽度（页宽 %）" Style="{StaticResource OptionLabel}" />
+                    <TextBox Text="{Binding ImageWidthPercent, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
                 </StackPanel>
             </Grid>
-            <TextBlock Text="水印放在每节页眉中并衬于文字下方；重复处理会先删掉同名旧水印。"
-                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type fmt:ImageWidthOptions}">
         <StackPanel>
-            <TextBlock Text="统一宽度（厘米）" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding WidthCm, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
-            <CheckBox Content="小图不放大（宽度已小于目标值的跳过）" IsChecked="{Binding DontEnlargeSmallImages}" />
-            <TextBlock Text="只处理正文中的嵌入式图片，锁定纵横比。"
-                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+            <TextBlock Text="统一宽度（厘米）" Style="{StaticResource OptionLabel}" />
+            <TextBox Text="{Binding WidthCm, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
+            <CheckBox Content="小图不放大" IsChecked="{Binding DontEnlargeSmallImages}" Margin="0,9,0,0" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type fmt:TableStyleOptions}">
         <StackPanel>
-            <TextBlock Text="表格样式名（中文版如 网格型，英文版如 Table Grid）" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding TableStyle, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,4" />
-            <TextBlock Text="找不到样式时该文件会报失败并说明原因，不会乱改。"
-                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" />
+            <TextBlock Text="表格样式名" Style="{StaticResource OptionLabel}" />
+            <TextBox Text="{Binding TableStyle, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type openxml:OpenXmlReplaceOptions}">
         <StackPanel>
-            <TextBlock Text="只改写 .docx 的正文主部件（含表格与正文内文本框）；不含页眉页脚、脚注尾注、批注。加密或旧格式 .doc/.rtf 请先用「另存为 .docx」步骤。"
-                       Foreground="#B45309" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
-            <TextBlock Text="查找内容" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
-            <TextBlock Text="替换为（留空即删除）" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
-            <CheckBox Content="区分大小写" IsChecked="{Binding MatchCase}" Margin="0,0,0,4" />
-            <CheckBox Content="全字匹配" IsChecked="{Binding MatchWholeWord}" />
+            <Border Background="#FFF8E9" BorderBrush="#F3E5C5" BorderThickness="1" CornerRadius="7"
+                    Padding="8,6" Margin="0,0,0,9">
+                <TextBlock Text="仅限 .docx 正文" FontSize="11" Foreground="#986D28" />
+            </Border>
+            <TextBlock Text="查找内容" Style="{StaticResource OptionLabel}" />
+            <TextBox Text="{Binding FindText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,9" />
+            <TextBlock Text="替换为" Style="{StaticResource OptionLabel}" />
+            <TextBox Text="{Binding ReplaceText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" Margin="0,0,0,8" />
+            <WrapPanel>
+                <CheckBox Content="区分大小写" IsChecked="{Binding MatchCase}" Margin="0,0,18,0" />
+                <CheckBox Content="全字匹配" IsChecked="{Binding MatchWholeWord}" />
+            </WrapPanel>
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type openxml:ExtractImagesOptions}">
         <StackPanel>
-            <TextBlock Text="图片文件夹后缀（最终文件夹 = 文档名 + 后缀）" FontSize="12" Foreground="#6B7280" />
-            <TextBox Text="{Binding FolderSuffix, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,6" />
-            <TextBlock Text="在输出目录生成子文件夹保存原始图片（已有同名文件自动加序号），并生成图片清单 CSV。只支持 .docx。"
-                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" />
+            <TextBlock Text="图片文件夹后缀" Style="{StaticResource OptionLabel}" />
+            <TextBox Text="{Binding FolderSuffix, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource OptionInput}" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type openxml:CleanMetadataOptions}">
         <StackPanel>
-            <CheckBox Content="清理核心属性（作者/最后修改者/标题/主题/关键词/备注/分类/修订号/时间）" IsChecked="{Binding ClearCoreProperties}" Margin="0,0,0,4" />
-            <CheckBox Content="清理扩展属性（公司/经理/超链接基址/模板）" IsChecked="{Binding ClearAppProperties}" Margin="0,0,0,4" />
+            <CheckBox Content="清理作者、标题与关键词" IsChecked="{Binding ClearCoreProperties}" Margin="0,0,0,6" />
+            <CheckBox Content="清理公司与模板信息" IsChecked="{Binding ClearAppProperties}" Margin="0,0,0,6" />
             <CheckBox Content="删除自定义属性" IsChecked="{Binding RemoveCustomProperties}" />
-            <TextBlock Text="只支持 .docx；正文内容不受影响。" Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
         </StackPanel>
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type opts:SaveAsDocxOptions}">
-        <TextBlock Text="用文档引擎把 .doc/.rtf/.docm 另存为 .docx（已经是 .docx 的会跳过），供后续 OpenXML 步骤处理。"
-                   Foreground="#6B7280" FontSize="12" TextWrapping="Wrap" />
+        <TextBlock Text="DOC / RTF / DOCM → DOCX" FontSize="11" Foreground="#8B8596" />
     </DataTemplate>
 </ResourceDictionary>

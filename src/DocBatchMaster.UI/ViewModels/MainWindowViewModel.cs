@@ -623,6 +623,7 @@ public partial class MainWindowViewModel : ObservableObject
               加密或 .doc/.rtf 请先用“另存为 .docx”步骤。
 
             == 许可证清单 ==
+            - 本项目稿纸猫（PagePaws）：MIT License（见仓库 LICENSE）
             - .NET 10（MIT）
             - WPF-UI 4.3.0（MIT）
             - CommunityToolkit.Mvvm 8.4.2（MIT）

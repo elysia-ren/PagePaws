@@ -76,3 +76,7 @@ tools/EngineProbe/bin/Debug/net10.0-windows/win-x86/EngineProbe.exe <工作目�
 - [docs/使用说明.md](docs/使用说明.md)：面向用户的操作说明与已知限制
 - [docs/发布说明.md](docs/发布说明.md)：发布包结构、安装/卸载验证与待外部环境验证项
 - [归档/](归档/)：过时版本的方案与计划
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE)。

@@ -1,6 +1,6 @@
 namespace DocBatchMaster.Core.Settings;
 
-/// <summary>界面设置。保存在 <c>%LocalAppData%\DocBatchMaster\settings.json</c>，改动后自动写回，重启仍在。</summary>
+/// <summary>界面设置。保存在 <c>%LocalAppData%\PagePaws\settings.json</c>，改动后自动写回，重启仍在。</summary>
 public sealed class AppSettings
 {
     /// <summary>引擎偏好：Auto / MicrosoftWord / Wps。</summary>

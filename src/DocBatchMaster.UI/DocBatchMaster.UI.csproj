@@ -3,6 +3,13 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
+    <AssemblyName>PagePaws</AssemblyName>
+    <Version>0.1.0</Version>
+    <Product>稿纸猫</Product>
+    <AssemblyTitle>稿纸猫 PagePaws</AssemblyTitle>
+    <Company>PagePaws</Company>
+    <Description>稿纸猫 PagePaws — 全能文档批处理工具箱</Description>
+    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
     <!--
       界面固定为 64 位。
       需要另一种位数才能调到的引擎（例如按用户注册的 WPS），以后由 32 位的引擎宿主进程负责，界面本身不换位数。
@@ -23,6 +30,11 @@
     <PackageReference Include="Serilog" Version="4.4.2" />
     <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
     <PackageReference Include="WPF-UI" Version="4.3.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="Resources\app.ico" />
+    <Resource Include="Resources\PagePaws.png" />
   </ItemGroup>
 
 </Project>

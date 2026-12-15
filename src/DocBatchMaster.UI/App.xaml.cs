@@ -20,7 +20,7 @@ public partial class App : Application
     private IHost? _host;
 
     public static string LogDirectory { get; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DocBatchMaster", "logs");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PagePaws", "logs");
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -48,7 +48,7 @@ public partial class App : Application
             Log.Fatal(ex, "应用启动失败");
             MessageBox.Show(
                 $"程序启动失败：{ex.Message}\n\n日志目录：{LogDirectory}",
-                "全能文档批处理工具箱",
+                "稿纸猫",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Shutdown(1);
@@ -146,7 +146,7 @@ public partial class App : Application
         {
             MessageBox.Show(
                 $"程序遇到未处理的错误：{e.Exception.Message}\n\n详细信息已写入日志：\n{LogDirectory}",
-                "全能文档批处理工具箱",
+                "稿纸猫",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
         }
@@ -166,7 +166,7 @@ public partial class App : Application
         {
             Dispatcher.Invoke(() => MessageBox.Show(
                 $"程序遇到未处理的错误：{exception?.Message ?? "未知错误"}\n\n日志目录：{LogDirectory}",
-                "全能文档批处理工具箱",
+                "稿纸猫",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error));
         }

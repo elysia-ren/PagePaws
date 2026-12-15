@@ -1,0 +1,28 @@
+<Window x:Class="DocBatchMaster.UI.EngineChoiceDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="选择默认文档引擎" Width="460" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" ShowInTaskbar="False"
+        Background="White" Icon="pack://application:,,,/Resources/app.ico">
+    <StackPanel Margin="22">
+        <StackPanel Orientation="Horizontal">
+            <Image Source="pack://application:,,,/Resources/PagePaws.png" Width="60" Height="60" />
+            <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="检测到两个文档引擎" FontSize="17" FontWeight="SemiBold" />
+                <TextBlock Text="Microsoft Word 和 WPS Writer 都已安装" Foreground="#6B7280" Margin="0,4,0,0" />
+            </StackPanel>
+        </StackPanel>
+        <TextBlock Text="请选择默认文档引擎，之后可以在右侧“文档引擎”下拉框里随时修改。"
+                   TextWrapping="Wrap" Margin="0,16,0,0" />
+        <Grid Margin="0,18,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button Grid.Column="0" Content="Microsoft Office" Height="42" Margin="0,0,6,0"
+                    HorizontalAlignment="Stretch" Click="OnMicrosoftOffice" IsDefault="True" />
+            <Button Grid.Column="1" Content="WPS" Height="42" Margin="6,0,0,0"
+                    HorizontalAlignment="Stretch" Click="OnWps" />
+        </Grid>
+    </StackPanel>
+</Window>

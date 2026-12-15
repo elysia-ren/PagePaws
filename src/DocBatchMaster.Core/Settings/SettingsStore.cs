@@ -19,7 +19,7 @@ public sealed class SettingsStore
     public string FilePath { get; }
 
     public static string DefaultPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DocBatchMaster", "settings.json");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PagePaws", "settings.json");
 
     public AppSettings Load()
     {

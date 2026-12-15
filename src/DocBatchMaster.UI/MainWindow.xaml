@@ -4,7 +4,8 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
-        Title="全能文档批处理工具箱" Width="1180" Height="760" MinWidth="960" MinHeight="620"
+        Title="稿纸猫 PagePaws" Width="1180" Height="760" MinWidth="960" MinHeight="620"
+        Icon="pack://application:,,,/Resources/app.ico"
         AllowDrop="True" PreviewDragOver="OnDragOver" PreviewDrop="OnDrop" Closing="OnClosing"
         Background="#F5F6F8">
     <Grid Margin="12">
@@ -168,7 +169,7 @@
         <!-- 底部状态栏 -->
         <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="5" Background="#ECEFF3" CornerRadius="4" Padding="8,4" Margin="0,8,0,0">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Right" Text="日志：%LocalAppData%\DocBatchMaster\logs" Foreground="#6B7280" FontSize="11" />
+                <TextBlock DockPanel.Dock="Right" Text="日志：%LocalAppData%\PagePaws\logs" Foreground="#6B7280" FontSize="11" />
                 <TextBlock Text="{Binding StatusText}" Foreground="#374151" FontSize="12" TextTrimming="CharacterEllipsis" />
             </DockPanel>
         </Border>

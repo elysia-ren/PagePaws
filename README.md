@@ -1,8 +1,10 @@
-# 全能文档批处理工具箱（DocBatchMaster）
+# 稿纸猫（PagePaws）
+
+<img src="src/DocBatchMaster.UI/Resources/PagePaws.png" width="110" align="right" alt="稿纸猫 PagePaws">
 
 Windows 桌面程序：把 Word 文档或文件夹拖进来，勾选处理步骤，一次跑完，**原文件永不被修改**。
 
-当前进度：**M0–M5 已完成**——引擎实测（Word + WPS 各 10/10）、界面骨架、深度查找替换、批量转 PDF、输出目录守卫、处理报告、崩溃日志、100 文件冒烟；M3 排版清洗包；M4a OpenXML 极速替换、提取原图、清理隐私元数据、另存为 .docx 与多步骤面板；M4b 双位数 EngineHost 进程外壳、JSON 行协议、引擎选择（Word→x64 宿主、WPS→x86 宿主）；M5 安装包（`dist/DocBatchMaster-Setup-0.1.0.exe`）、500×3 稳定性、使用说明与“关于”页。纯 WPS 机器与无引擎机器两项外部环境真机验证**按用户决定暂缓，不阻塞发布**。
+当前进度：**M0–M5 已完成**——引擎实测（Word + WPS 各 10/10）、界面骨架、深度查找替换、批量转 PDF、输出目录守卫、处理报告、崩溃日志、100 文件冒烟；M3 排版清洗包；M4a OpenXML 极速替换、提取原图、清理隐私元数据、另存为 .docx 与多步骤面板；M4b 双位数 EngineHost 进程外壳、JSON 行协议、引擎选择（Word→x64 宿主、WPS→x86 宿主）；M5 安装包（`dist/PagePaws-Setup-0.1.0.exe`）、500×3 稳定性、使用说明与“关于”页。纯 WPS 机器与无引擎机器两项外部环境真机验证**按用户决定暂缓，不阻塞发布**。
 
 ## 功能
 
@@ -22,7 +24,7 @@ Windows 桌面程序：把 Word 文档或文件夹拖进来，勾选处理步骤
 - **多步骤面板**：增删、上移/下移、启用/禁用、开始前参数校验。
 - **安全保护**：先复制到输出目录再处理；输出目录不能是源目录或它的上级；`~$` 锁文件、输出目录里的旧产物自动过滤；不同目录同名文件自动加序号；加密/损坏/改后缀的文件提前识别并给出原因。
 - **处理报告**：CSV（UTF-8 BOM）写到输出目录 `_报告` 子目录。
-- **日志**：`%LocalAppData%\DocBatchMaster\logs`；设置保存在 `%LocalAppData%\DocBatchMaster\settings.json`。
+- **日志**：`%LocalAppData%\PagePaws\logs`；设置保存在 `%LocalAppData%\PagePaws\settings.json`。
 
 ## 环境
 
@@ -48,9 +50,9 @@ dotnet test tests/DocBatchMaster.Tests -a x86   # 单元测试 + WPS Writer 集�
 ./tools/Publish.ps1
 ```
 
-- 发布目录：`publish/app`（`DocBatchMaster.UI.exe` + `hosts/x64/EngineHost.x64.exe` + `hosts/x86/EngineHost.x86.exe`）；
-- 安装包：`dist/DocBatchMaster-Setup-0.1.0.exe`（约 9.3 MB，框架依赖：目标机器缺 .NET 10 Desktop Runtime 时，安装程序会自动联网下载微软官方运行时安装包、校验 SHA256 并请求管理员授权安装；已有运行时则直接跳过）；
-- 安装包静默安装/启动/卸载已在本机验证；卸载会清理程序目录以及 `%LocalAppData%\DocBatchMaster`（日志/设置），不删除输出目录里的处理结果。
+- 发布目录：`publish/app`（`PagePaws.exe` + `hosts/x64/EngineHost.x64.exe` + `hosts/x86/EngineHost.x86.exe`）；
+- 安装包：`dist/PagePaws-Setup-0.1.0.exe`（约 10.0 MB，框架依赖：目标机器缺 .NET 10 Desktop Runtime 时，安装程序会自动联网下载微软官方运行时安装包、校验 SHA256 并请求管理员授权安装；已有运行时则直接跳过）；
+- 安装包静默安装/启动/卸载已在本机验证；卸载会清理程序目录以及 `%LocalAppData%\PagePaws`（日志/设置），不删除输出目录里的处理结果。
 - 使用说明见 [docs/使用说明.md](docs/使用说明.md)。
 
 ## 引擎实测工具

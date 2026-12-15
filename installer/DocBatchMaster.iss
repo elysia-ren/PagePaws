@@ -1,14 +1,14 @@
-; 全能文档批处理工具箱 Inno Setup 脚本（M5.1）
+; 稿纸猫（PagePaws）Inno Setup 脚本（M5.1）
 ; 先运行 tools\Publish.ps1 生成 publish\app，再编译本脚本。
 ;
 ; 安装包本身保持精简（框架依赖）；目标机器缺少 .NET 10 Desktop Runtime 时，
 ; 安装程序会联网下载微软官方 Windows Desktop Runtime 安装包（校验 SHA256），
 ; 再以管理员授权静默安装运行时，之后继续安装本程序。
 
-#define MyAppName "全能文档批处理工具箱"
+#define MyAppName "稿纸猫"
 #define MyAppVersion "0.1.0"
-#define MyAppPublisher "DocBatchMaster"
-#define MyAppExeName "DocBatchMaster.UI.exe"
+#define MyAppPublisher "PagePaws"
+#define MyAppExeName "PagePaws.exe"
 #define SourceDir "..\publish\app"
 
 ; 更新运行时版本时同步修改以下三行（及 tools\README / 发布说明中的记录）。当前为 .NET 10.0.16。
@@ -25,11 +25,12 @@ AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\DocBatchMaster
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-OutputBaseFilename=DocBatchMaster-Setup-{#MyAppVersion}
+OutputBaseFilename=PagePaws-Setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
+SetupIconFile=..\src\DocBatchMaster.UI\Resources\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 WizardStyle=modern dynamic
 
@@ -52,7 +53,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: no
 
 [UninstallDelete]
 ; 卸载时清理日志与设置（输出目录里的处理结果不动）
-Type: filesandordirs; Name: "{localappdata}\DocBatchMaster"
+Type: filesandordirs; Name: "{localappdata}\PagePaws"
 
 [Code]
 var

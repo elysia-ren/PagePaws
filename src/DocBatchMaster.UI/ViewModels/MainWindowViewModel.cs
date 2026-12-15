@@ -93,7 +93,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (string.IsNullOrEmpty(documents))
             documents = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DocBatchMaster");
         _outputDirectory = string.IsNullOrWhiteSpace(loaded.OutputDirectory)
-            ? Path.Combine(documents, "DocBatchMaster输出")
+            ? Path.Combine(documents, "稿纸猫输出")
             : loaded.OutputDirectory;
         _enginePreference = loaded.Engine;
         _router.Preference = ParsePreference(_enginePreference);
@@ -154,12 +154,11 @@ public partial class MainWindowViewModel : ObservableObject
         var selection = _router.GetSelection();
         if (!selection.NeedsUserChoice) return;
 
-        var answer = MessageBox.Show(
-            "检测到 Microsoft Word 和 WPS Writer 都已安装。\n\n请选择默认文档引擎：\n\n「是」= Microsoft Word\n「否」= WPS Writer\n\n之后可以在右侧“文档引擎”下拉框里随时修改。",
-            "选择默认文档引擎",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question);
-        EnginePreference = answer == MessageBoxResult.Yes ? "MicrosoftWord" : "Wps";
+        var dialog = new EngineChoiceDialog();
+        if (Application.Current?.MainWindow is { } owner && !ReferenceEquals(owner, dialog))
+            dialog.Owner = owner;
+        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.SelectedPreference))
+            EnginePreference = dialog.SelectedPreference;
     }
 
     public void SaveSettings()
@@ -526,7 +525,7 @@ public partial class MainWindowViewModel : ObservableObject
             : selection.NeedsUserChoice ? "已安装多个引擎，待选择" : "未检测到文档引擎";
 
         return $"""
-            全能文档批处理工具箱（DocBatchMaster） v{version}
+            稿纸猫 PagePaws v{version}
 
             == 文档引擎 ==
             64 位视图：{EngineProbeResult.NameOf(probe.Server64)}
@@ -561,8 +560,8 @@ public partial class MainWindowViewModel : ObservableObject
             - lib/interop 下的互操作程序集由本机 WPS 类型库生成，不随程序对外再分发
 
             == 文件位置 ==
-            设置：%LocalAppData%\DocBatchMaster\settings.json
-            日志：%LocalAppData%\DocBatchMaster\logs
+            设置：%LocalAppData%\PagePaws\settings.json
+            日志：%LocalAppData%\PagePaws\logs
             处理报告：输出目录\_报告\
             """;
     }

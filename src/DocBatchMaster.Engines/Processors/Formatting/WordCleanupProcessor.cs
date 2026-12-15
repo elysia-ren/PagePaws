@@ -1,0 +1,254 @@
+using System.Runtime.InteropServices;
+using DocBatchMaster.Core;
+using DocBatchMaster.Core.Interfaces;
+using DocBatchMaster.Engines.Com;
+
+namespace DocBatchMaster.Engines.Processors.Formatting;
+
+public sealed class CleanupOptions
+{
+    public bool RemoveEmptyParagraphs { get; set; } = true;
+
+    public bool TrimEdgeSpaces { get; set; } = true;
+
+    public bool CollapseRepeatedSpaces { get; set; } = true;
+}
+
+/// <summary>
+/// 清理空段落与多余空格：正文与表格单元格里的首尾空白、连续空格合并；
+/// 空段落（含只有空白字符的段落）删除，但含图片/形状/域/分页符/分节符的段落一律跳过。
+/// </summary>
+public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<CleanupOptions>
+{
+    public override string Id => "word.cleanup";
+
+    public override string Name => "清理空段落与多余空格";
+
+    public override string Category => "Word 排版";
+
+    public override string Description => "删除空段落（跳过含图片/分页/分节的段落），清理段首段尾空白并合并连续空格";
+
+    public override IReadOnlySet<string> SupportedExtensions => WordFormattingRunner.WordDocumentExtensions;
+
+    protected override Task<ProcessResult> ExecuteAsync(CleanupOptions options, FileContext context, CancellationToken token)
+    {
+        if (!options.RemoveEmptyParagraphs && !options.TrimEdgeSpaces && !options.CollapseRepeatedSpaces)
+            return Task.FromResult(ProcessResult.Fail("至少勾选一项清理内容"));
+
+        return WordFormattingRunner.RunAsync(host, context, token,
+            (_, doc, rcws, t) => Process(options, doc, rcws, context, t));
+    }
+
+    private static ProcessResult Process(
+        CleanupOptions options, Word.Document doc, ComScope rcws, FileContext context, CancellationToken token)
+    {
+        var trackRevisions = WordFormattingRunner.ReadTrackRevisions(doc);
+        var spaceEdits = 0;
+        var removedEmpty = 0;
+
+        if (options.TrimEdgeSpaces || options.CollapseRepeatedSpaces)
+            spaceEdits = CleanSpaces(doc, rcws, options, token);
+
+        if (options.RemoveEmptyParagraphs)
+            removedEmpty = RemoveEmptyParagraphs(doc, rcws, token);
+
+        var changed = spaceEdits > 0 || removedEmpty > 0;
+        var message = $"已清理：删除空段落 {removedEmpty} 个，处理空白 {spaceEdits} 处";
+        return WordFormattingRunner.Finish(
+            doc, changed, message, "未发现可清理的空段落或多余空格，文件未改动", context, trackRevisions);
+    }
+
+    private static int CleanSpaces(Word.Document doc, ComScope rcws, CleanupOptions options, CancellationToken token)
+    {
+        var edits = new List<(int Start, int End)>();
+        var paragraphs = rcws.Use(doc.Paragraphs);
+        var count = paragraphs.Count;
+
+        for (var i = 1; i <= count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            Word.Paragraph paragraph;
+            try { paragraph = rcws.Use(paragraphs[i]); }
+            catch (COMException) { continue; }
+
+            Word.Range range;
+            try { range = rcws.Use(paragraph.Range); }
+            catch (COMException) { continue; }
+
+            string text;
+            try { text = range.Text ?? string.Empty; }
+            catch (COMException) { continue; }
+
+            if (!IsSafeForSpaceEdit(range, rcws)) continue;
+            var contentEnd = ContentEnd(text);
+            if (contentEnd <= 0) continue;
+            var start = range.Start;
+
+            var lead = 0;
+            var trailStart = contentEnd;
+            if (options.TrimEdgeSpaces)
+            {
+                while (lead < contentEnd && IsTrimmable(text[lead])) lead++;
+                while (trailStart > lead && IsTrimmable(text[trailStart - 1])) trailStart--;
+                if (lead > 0) edits.Add((start, start + lead));
+                if (trailStart < contentEnd) edits.Add((start + trailStart, start + contentEnd));
+            }
+
+            if (options.CollapseRepeatedSpaces)
+            {
+                var p = lead;
+                while (p < trailStart)
+                {
+                    if (IsCollapsibleSpace(text[p]))
+                    {
+                        var q = p + 1;
+                        while (q < trailStart && IsCollapsibleSpace(text[q])) q++;
+                        if (q - p >= 2) edits.Add((start + p + 1, start + q));    // 保留第一个空格
+                        p = q;
+                    }
+                    else
+                    {
+                        p++;
+                    }
+                }
+            }
+        }
+
+        return ApplyDeletions(doc, rcws, edits, token);
+    }
+
+    private static int RemoveEmptyParagraphs(Word.Document doc, ComScope rcws, CancellationToken token)
+    {
+        var removed = 0;
+        var paragraphs = rcws.Use(doc.Paragraphs);
+        for (var i = paragraphs.Count; i >= 1; i--)
+        {
+            token.ThrowIfCancellationRequested();
+            if (i > paragraphs.Count) i = paragraphs.Count;
+            if (paragraphs.Count <= 1) break;
+
+            Word.Paragraph paragraph;
+            try { paragraph = rcws.Use(paragraphs[i]); }
+            catch (COMException) { continue; }
+
+            Word.Range range;
+            try { range = rcws.Use(paragraph.Range); }
+            catch (COMException) { continue; }
+
+            if (!IsSafeToDeleteEmpty(range, rcws)) continue;
+            try
+            {
+                if (i == paragraphs.Count && paragraphs.Count > 1)
+                {
+                    // 文档最后一个空段落：Word 必须保留最后一个段落标记，
+                    // 直接删它的 Range 只会清空内容。这里删掉"前一段的段落标记 + 这个空段"，
+                    // 把空段并入前一段（前一段的内容不动）。
+                    var previous = rcws.Use(paragraphs[i - 1]);
+                    var previousRange = rcws.Use(previous.Range);
+                    if (InTable(previousRange)) continue;
+                    var joinStart = previousRange.End - 1;
+                    if (joinStart < previousRange.Start) continue;
+                    var join = rcws.Use(doc.Range(joinStart, range.End));
+                    join.Delete();
+                }
+                else
+                {
+                    range.Delete();
+                }
+                removed++;
+            }
+            catch (COMException) { /* 个别段落删不掉就留着 */ }
+        }
+        return removed;
+    }
+
+    private static int ApplyDeletions(Word.Document doc, ComScope rcws, List<(int Start, int End)> edits, CancellationToken token)
+    {
+        if (edits.Count == 0) return 0;
+
+        // 从后往前删：后面的偏移变化不会影响前面还没删的区间
+        edits.Sort((a, b) => b.Start.CompareTo(a.Start));
+        var applied = 0;
+        var lastStart = int.MaxValue;
+        foreach (var (start, end) in edits)
+        {
+            token.ThrowIfCancellationRequested();
+            if (end <= start || end > lastStart) continue;    // 掉过重叠区间（正常情况不会出现）
+
+            try
+            {
+                var range = rcws.Use(doc.Range(start, end));
+                range.Delete();
+                applied++;
+                lastStart = start;
+            }
+            catch (COMException) { /* 跳过删不掉的区间 */ }
+        }
+        return applied;
+    }
+
+    private static bool IsSafeForSpaceEdit(Word.Range range, ComScope rcws)
+    {
+        try
+        {
+            var text = range.Text ?? string.Empty;
+            if (text.IndexOfAny(['\f', '\x0c', '\x01', '\x13', '\x14', '\x15']) >= 0) return false;
+            if (rcws.Use(range.Fields).Count > 0) return false;
+            if (rcws.Use(range.InlineShapes).Count > 0) return false;
+            if (HasFloatingShapes(rcws, range)) return false;
+            return true;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsSafeToDeleteEmpty(Word.Range range, ComScope rcws)
+    {
+        try
+        {
+            if (InTable(range)) return false;
+
+            var text = range.Text ?? string.Empty;
+            if (text.IndexOfAny(['\f', '\x0c', '\x01', '\x13', '\x14', '\x15']) >= 0) return false;
+            var contentEnd = ContentEnd(text);
+            for (var i = 0; i < contentEnd; i++)
+            {
+                if (!IsTrimmable(text[i])) return false;    // 有实际内容
+            }
+
+            if (rcws.Use(range.Fields).Count > 0) return false;
+            if (rcws.Use(range.InlineShapes).Count > 0) return false;
+            if (HasFloatingShapes(rcws, range)) return false;
+            return true;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
+
+    private static bool HasFloatingShapes(ComScope rcws, Word.Range range)
+    {
+        try { return rcws.Use(range.ShapeRange).Count > 0; }
+        catch (COMException) { return true; }    // 查不到形状时宁可不动
+    }
+
+    private static bool InTable(Word.Range range)
+    {
+        try { return Convert.ToBoolean(range.Information[Word.WdInformation.wdWithInTable]); }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or FormatException) { return true; }
+    }
+
+    private static int ContentEnd(string text)
+    {
+        var end = text.Length;
+        while (end > 0 && text[end - 1] is '\r' or '\a' or '\x07') end--;
+        return end;
+    }
+
+    private static bool IsTrimmable(char c) => c is ' ' or '\t' or '\u3000';
+
+    private static bool IsCollapsibleSpace(char c) => c is ' ' or '\u3000';
+}

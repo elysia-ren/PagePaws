@@ -1,5 +1,6 @@
 using DocBatchMaster.Engines.Com;
 using DocBatchMaster.Engines.Processors.DocEngine;
+using DocBatchMaster.Engines.Processors.Formatting;
 
 namespace DocBatchMaster.Tests.Engines;
 
@@ -12,6 +13,11 @@ public sealed class EngineTestFixture : IDisposable
         Host = new WordComHost();
         DeepReplace = new WordDeepReplaceProcessor(Host);
         ToPdf = new WordToPdfProcessor(Host);
+        Cleanup = new WordCleanupProcessor(Host);
+        UnifyFormat = new WordUnifyFormatProcessor(Host);
+        Watermark = new WordWatermarkProcessor(Host);
+        ImageWidth = new WordImageWidthProcessor(Host);
+        TableStyle = new WordTableStyleProcessor(Host);
     }
 
     public bool Available { get; }
@@ -21,6 +27,16 @@ public sealed class EngineTestFixture : IDisposable
     public WordDeepReplaceProcessor DeepReplace { get; }
 
     public WordToPdfProcessor ToPdf { get; }
+
+    public WordCleanupProcessor Cleanup { get; }
+
+    public WordUnifyFormatProcessor UnifyFormat { get; }
+
+    public WordWatermarkProcessor Watermark { get; }
+
+    public WordImageWidthProcessor ImageWidth { get; }
+
+    public WordTableStyleProcessor TableStyle { get; }
 
     public void Dispose() => Host.Dispose();
 }

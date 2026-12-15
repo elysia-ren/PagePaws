@@ -24,4 +24,23 @@
     <ProjectReference Include="..\..\src\DocBatchMaster.Engines\DocBatchMaster.Engines.csproj" />
   </ItemGroup>
 
+  <!-- 集成测试用引擎现场构造测试文档（dynamic 访问 Word.Application），需要与 Engines 同一套嵌入互操作类型。 -->
+  <ItemGroup>
+    <Reference Include="Interop.Word">
+      <HintPath>..\..\lib\interop\Interop.Word.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Interop.Office">
+      <HintPath>..\..\lib\interop\Interop.Office.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Interop.VBIDE">
+      <HintPath>..\..\lib\interop\Interop.VBIDE.dll</HintPath>
+      <EmbedInteropTypes>true</EmbedInteropTypes>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
 </Project>

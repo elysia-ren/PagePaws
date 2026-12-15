@@ -47,6 +47,7 @@
   <!-- 引擎实测工具（tools/EngineProbe）要经 EngineHandle 拿到引擎实例做运行时检查 -->
   <ItemGroup>
     <InternalsVisibleTo Include="EngineProbe" />
+    <InternalsVisibleTo Include="DocBatchMaster.Tests" />
   </ItemGroup>
 
 </Project>

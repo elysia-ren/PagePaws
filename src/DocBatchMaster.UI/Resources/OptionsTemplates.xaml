@@ -1,6 +1,7 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:opts="clr-namespace:DocBatchMaster.Engines.Processors.DocEngine;assembly=DocBatchMaster.Engines">
+                    xmlns:opts="clr-namespace:DocBatchMaster.Engines.Processors.DocEngine;assembly=DocBatchMaster.Engines"
+                    xmlns:fmt="clr-namespace:DocBatchMaster.Engines.Processors.Formatting;assembly=DocBatchMaster.Engines">
     <!--
       参数模板：每个处理器的参数类型写一个 DataTemplate（DataType 指向参数类型），
       步骤卡片里的 ContentControl 会按运行时类型自动套用，不需要在代码里注册表单。
@@ -21,5 +22,115 @@
     <DataTemplate DataType="{x:Type opts:ToPdfOptions}">
         <TextBlock Text="将文档导出为 PDF（与文档同名，不含批注和修订标记）。"
                    Foreground="#6B7280" FontSize="12" TextWrapping="Wrap" />
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type fmt:CleanupOptions}">
+        <StackPanel>
+            <CheckBox Content="删除空段落（含只有空白字符的段落）" IsChecked="{Binding RemoveEmptyParagraphs}" Margin="0,0,0,4" />
+            <CheckBox Content="删除段首段尾空格/制表符" IsChecked="{Binding TrimEdgeSpaces}" Margin="0,0,0,4" />
+            <CheckBox Content="合并连续空格（多个空格变一个）" IsChecked="{Binding CollapseRepeatedSpaces}" />
+            <TextBlock Text="含图片、形状、域、分页符或分节符的段落会保留不动。"
+                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+        </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type fmt:UnifyFormatOptions}">
+        <StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="中文字体" FontSize="12" Foreground="#6B7280" />
+                    <TextBox Text="{Binding FontNameFarEast, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="西文字体" FontSize="12" Foreground="#6B7280" />
+                    <TextBox Text="{Binding FontNameAscii, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                </StackPanel>
+            </Grid>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="字号（磅，0=不改）" FontSize="12" Foreground="#6B7280" />
+                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="首行缩进（字符，0=不改）" FontSize="12" Foreground="#6B7280" />
+                    <TextBox Text="{Binding FirstLineIndentChars, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                </StackPanel>
+            </Grid>
+            <TextBlock Text="行距倍数（0=不改；1 / 1.5 / 2 为常用值）" FontSize="12" Foreground="#6B7280" />
+            <TextBox Text="{Binding LineSpacingMultiple, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+            <CheckBox Content="跳过标题样式（大纲级别 1–9 的段落）" IsChecked="{Binding SkipHeadingStyles}" />
+            <TextBlock Text="只处理正文与表格段落，不改页眉页脚和文本框。"
+                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+        </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type fmt:WatermarkOptions}">
+        <StackPanel>
+            <TextBlock Text="水印文字（图片路径留空时使用）" FontSize="12" Foreground="#6B7280" />
+            <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+            <TextBlock Text="水印图片路径（留空=文字水印）" FontSize="12" Foreground="#6B7280" />
+            <TextBox Text="{Binding ImagePath, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="字体" FontSize="12" Foreground="#6B7280" />
+                    <TextBox Text="{Binding FontName, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="字号" FontSize="12" Foreground="#6B7280" />
+                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+                </StackPanel>
+            </Grid>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="8" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="旋转角度（度）" FontSize="12" Foreground="#6B7280" />
+                    <TextBox Text="{Binding Rotation, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="图片宽度（页宽 %）" FontSize="12" Foreground="#6B7280" />
+                    <TextBox Text="{Binding ImageWidthPercent, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" />
+                </StackPanel>
+            </Grid>
+            <TextBlock Text="水印放在每节页眉中并衬于文字下方；重复处理会先删掉同名旧水印。"
+                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" />
+        </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type fmt:ImageWidthOptions}">
+        <StackPanel>
+            <TextBlock Text="统一宽度（厘米）" FontSize="12" Foreground="#6B7280" />
+            <TextBox Text="{Binding WidthCm, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,8" />
+            <CheckBox Content="小图不放大（宽度已小于目标值的跳过）" IsChecked="{Binding DontEnlargeSmallImages}" />
+            <TextBlock Text="只处理正文中的嵌入式图片，锁定纵横比。"
+                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+        </StackPanel>
+    </DataTemplate>
+
+    <DataTemplate DataType="{x:Type fmt:TableStyleOptions}">
+        <StackPanel>
+            <TextBlock Text="表格样式名（中文版如 网格型，英文版如 Table Grid）" FontSize="12" Foreground="#6B7280" />
+            <TextBox Text="{Binding TableStyle, UpdateSourceTrigger=PropertyChanged}" MinHeight="28" Padding="4,2" Margin="0,2,0,4" />
+            <TextBlock Text="找不到样式时该文件会报失败并说明原因，不会乱改。"
+                       Foreground="#6B7280" FontSize="11" TextWrapping="Wrap" />
+        </StackPanel>
     </DataTemplate>
 </ResourceDictionary>

@@ -12,6 +12,7 @@ using DocBatchMaster.Core.Reporting;
 using DocBatchMaster.Core.Settings;
 using DocBatchMaster.Engines.Com;
 using DocBatchMaster.Engines.Processors.DocEngine;
+using DocBatchMaster.Engines.Processors.Formatting;
 using Microsoft.Win32;
 using Serilog;
 using EnginePref = DocBatchMaster.Engines.Com.EnginePreference;
@@ -251,9 +252,9 @@ public partial class MainWindowViewModel : ObservableObject
         }
         foreach (var step in Steps)
         {
-            if (step.Options is ReplaceOptions replace && string.IsNullOrWhiteSpace(replace.FindText))
+            if (ValidateStepOptions(step.Options) is { } stepProblem)
             {
-                StatusText = "「全文档深度查找替换」的查找内容不能为空";
+                StatusText = stepProblem;
                 return;
             }
         }
@@ -307,6 +308,33 @@ public partial class MainWindowViewModel : ObservableObject
         Results.Add(entry);
         StatusText = $"{progress.CurrentIndex}/{progress.TotalCount}：{entry.RelativePath} —— {entry.OutcomeLabel}";
     }
+
+    private static string? ValidateStepOptions(object options) => options switch
+    {
+        ReplaceOptions replace when string.IsNullOrWhiteSpace(replace.FindText)
+            => "「全文档深度查找替换」的查找内容不能为空",
+        CleanupOptions cleanup when !cleanup.RemoveEmptyParagraphs && !cleanup.TrimEdgeSpaces && !cleanup.CollapseRepeatedSpaces
+            => "「清理空段落与多余空格」至少勾选一项",
+        UnifyFormatOptions format when string.IsNullOrWhiteSpace(format.FontNameFarEast)
+            && string.IsNullOrWhiteSpace(format.FontNameAscii)
+            && format.FontSize <= 0 && format.FirstLineIndentChars <= 0 && format.LineSpacingMultiple <= 0
+            => "「统一字体与段落格式」至少设置一项要统一的格式",
+        UnifyFormatOptions format when format.FontSize < 0 || format.FirstLineIndentChars < 0 || format.LineSpacingMultiple < 0
+            => "「统一字体与段落格式」的字号、首行缩进和行距不能为负数",
+        WatermarkOptions watermark when string.IsNullOrWhiteSpace(watermark.ImagePath) && string.IsNullOrWhiteSpace(watermark.Text)
+            => "「添加文字/图片水印」水印文字不能为空，或者指定水印图片",
+        WatermarkOptions watermark when !string.IsNullOrWhiteSpace(watermark.ImagePath) && !File.Exists(watermark.ImagePath.Trim())
+            => "「添加文字/图片水印」指定的水印图片不存在",
+        WatermarkOptions watermark when watermark.FontSize <= 0
+            => "「添加文字/图片水印」水印字号必须大于 0",
+        WatermarkOptions watermark when watermark.ImageWidthPercent is <= 0 or > 200
+            => "「添加文字/图片水印」图片宽度百分比应在 1–200 之间",
+        ImageWidthOptions image when image.WidthCm <= 0 || image.WidthCm > 200
+            => "「统一图片宽度」图片宽度应在 0–200 厘米之间",
+        TableStyleOptions table when string.IsNullOrWhiteSpace(table.TableStyle)
+            => "「统一表格样式」表格样式名不能为空",
+        _ => null,
+    };
 
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel()

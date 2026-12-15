@@ -90,9 +90,18 @@
                                     <Border BorderBrush="#D9DCE1" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,8" Background="#FAFBFD">
                                         <StackPanel>
                                             <DockPanel>
-                                                <Button DockPanel.Dock="Right" Content="移除" Padding="6,1" FontSize="11"
-                                                        Command="{Binding DataContext.RemoveStepCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                        CommandParameter="{Binding}" />
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                    <CheckBox Content="启用" IsChecked="{Binding IsEnabled}" VerticalAlignment="Center" FontSize="11" Margin="0,0,6,0" />
+                                                    <Button Content="上移" Padding="5,1" FontSize="11" Margin="0,0,3,0"
+                                                            Command="{Binding DataContext.MoveStepUpCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Button Content="下移" Padding="5,1" FontSize="11" Margin="0,0,3,0"
+                                                            Command="{Binding DataContext.MoveStepDownCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Button Content="移除" Padding="5,1" FontSize="11"
+                                                            Command="{Binding DataContext.RemoveStepCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                            CommandParameter="{Binding}" />
+                                                </StackPanel>
                                                 <TextBlock Text="{Binding Processor.Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                             </DockPanel>
                                             <TextBlock Text="{Binding Processor.Description}" Foreground="#6B7280" FontSize="12" TextWrapping="Wrap" Margin="0,4,0,0" />

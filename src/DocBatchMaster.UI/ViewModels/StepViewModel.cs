@@ -15,4 +15,7 @@ public partial class StepViewModel : ObservableObject
     public IFileProcessor Processor { get; }
 
     public object Options { get; }
+
+    /// <summary>未启用的步骤在开始处理时会被跳过。</summary>
+    [ObservableProperty] private bool _isEnabled = true;
 }

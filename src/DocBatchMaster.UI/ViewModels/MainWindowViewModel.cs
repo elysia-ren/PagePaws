@@ -13,6 +13,7 @@ using DocBatchMaster.Core.Settings;
 using DocBatchMaster.Engines.Com;
 using DocBatchMaster.Engines.Processors.DocEngine;
 using DocBatchMaster.Engines.Processors.Formatting;
+using DocBatchMaster.Engines.Processors.OpenXml;
 using Microsoft.Win32;
 using Serilog;
 using EnginePref = DocBatchMaster.Engines.Com.EnginePreference;
@@ -210,6 +211,24 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void MoveStepUp(StepViewModel step)
+    {
+        var index = Steps.IndexOf(step);
+        if (index <= 0) return;
+        Steps.Move(index, index - 1);
+        StatusText = $"已上移步骤：{step.Processor.Name}";
+    }
+
+    [RelayCommand]
+    private void MoveStepDown(StepViewModel step)
+    {
+        var index = Steps.IndexOf(step);
+        if (index < 0 || index >= Steps.Count - 1) return;
+        Steps.Move(index, index + 1);
+        StatusText = $"已下移步骤：{step.Processor.Name}";
+    }
+
+    [RelayCommand]
     private void BrowseOutput()
     {
         var dialog = new OpenFolderDialog { Title = "选择输出目录" };
@@ -225,9 +244,15 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task StartAsync()
     {
+        var enabledSteps = Steps.Where(s => s.IsEnabled).ToList();
         if (Steps.Count == 0)
         {
             StatusText = "请先添加至少一个处理步骤";
+            return;
+        }
+        if (enabledSteps.Count == 0)
+        {
+            StatusText = "请先启用至少一个处理步骤";
             return;
         }
         if (Files.Count == 0)
@@ -250,7 +275,7 @@ public partial class MainWindowViewModel : ObservableObject
             MessageBox.Show(problem, "输出目录不安全", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        foreach (var step in Steps)
+        foreach (var step in enabledSteps)
         {
             if (ValidateStepOptions(step.Options) is { } stepProblem)
             {
@@ -268,7 +293,7 @@ public partial class MainWindowViewModel : ObservableObject
         try
         {
             StatusText = $"开始处理 {inputs.Count} 个文件…";
-            var steps = Steps.Select(s => new PipelineStep(s.Processor, s.Options)).ToList();
+            var steps = enabledSteps.Select(s => new PipelineStep(s.Processor, s.Options)).ToList();
             var progress = new Progress<BatchProgress>(OnProgress);
             var summary = await _executor.ExecuteBatchAsync(inputs, steps, outputRoot, progress, _cancellation.Token);
 
@@ -333,6 +358,13 @@ public partial class MainWindowViewModel : ObservableObject
             => "「统一图片宽度」图片宽度应在 0–200 厘米之间",
         TableStyleOptions table when string.IsNullOrWhiteSpace(table.TableStyle)
             => "「统一表格样式」表格样式名不能为空",
+        OpenXmlReplaceOptions fast when string.IsNullOrWhiteSpace(fast.FindText)
+            => "「极速纯文本替换（OpenXML）」的查找内容不能为空",
+        ExtractImagesOptions extract when !string.IsNullOrWhiteSpace(extract.FolderSuffix)
+            && extract.FolderSuffix.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            => "「提取文档原图」的图片文件夹后缀不能包含文件名非法字符",
+        CleanMetadataOptions clean when !clean.ClearCoreProperties && !clean.ClearAppProperties && !clean.RemoveCustomProperties
+            => "「清理隐私元数据」至少勾选一项",
         _ => null,
     };
 

@@ -1,6 +1,7 @@
 using DocBatchMaster.Engines.Com;
 using DocBatchMaster.Engines.Processors.DocEngine;
 using DocBatchMaster.Engines.Processors.Formatting;
+using DocBatchMaster.Engines.Processors.OpenXml;
 
 namespace DocBatchMaster.Tests.Engines;
 
@@ -18,6 +19,10 @@ public sealed class EngineTestFixture : IDisposable
         Watermark = new WordWatermarkProcessor(Host);
         ImageWidth = new WordImageWidthProcessor(Host);
         TableStyle = new WordTableStyleProcessor(Host);
+        SaveAsDocx = new WordSaveAsDocxProcessor(Host);
+        FastReplace = new OpenXmlFastReplaceProcessor();
+        ExtractImages = new OpenXmlExtractImagesProcessor();
+        CleanMetadata = new OpenXmlCleanMetadataProcessor();
     }
 
     public bool Available { get; }
@@ -37,6 +42,14 @@ public sealed class EngineTestFixture : IDisposable
     public WordImageWidthProcessor ImageWidth { get; }
 
     public WordTableStyleProcessor TableStyle { get; }
+
+    public WordSaveAsDocxProcessor SaveAsDocx { get; }
+
+    public OpenXmlFastReplaceProcessor FastReplace { get; }
+
+    public OpenXmlExtractImagesProcessor ExtractImages { get; }
+
+    public OpenXmlCleanMetadataProcessor CleanMetadata { get; }
 
     public void Dispose() => Host.Dispose();
 }

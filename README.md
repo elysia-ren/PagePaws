@@ -75,6 +75,7 @@ tools/EngineProbe/bin/Debug/net10.0-windows/win-x86/EngineProbe.exe <工作目�
 - [docs/OpenXML性能对比.md](docs/OpenXML性能对比.md)：极速替换与深度替换的性能/能力对比
 - [docs/使用说明.md](docs/使用说明.md)：面向用户的操作说明与已知限制
 - [docs/发布说明.md](docs/发布说明.md)：发布包结构、安装/卸载验证与待外部环境验证项
+- [docs/v0.3路线图.md](docs/v0.3路线图.md)：v0.3 稳定性与产品化规划（暂不实施）
 - [归档/](归档/)：过时版本的方案与计划
 
 ## 许可证

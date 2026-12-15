@@ -44,6 +44,7 @@ public sealed class WordComHost : IDisposable
     private readonly TimeSpan _operationTimeout;
     private Thread? _worker;
     private List<OwnedProcess> _owned = new();
+    private int _operationsOnEngine;
     private Exception? _fatal;
     private volatile bool _disposed;
 
@@ -52,6 +53,13 @@ public sealed class WordComHost : IDisposable
 
     /// <summary>可选的日志回调，用于记录不影响使用但值得知道的情况。</summary>
     public Action<string>? Log { get; set; }
+
+    /// <summary>
+    /// 单个引擎实例最多连续处理多少个请求后主动重启（0 = 不限制）。
+    /// Word 在连续自动化中会持续累积句柄/内存，EngineHost 设成 200 让占用有上界；
+    /// 重启只是下一个请求重新启动引擎，对调用方透明。
+    /// </summary>
+    public int RecycleAfterOperations { get; set; }
 
     /// <summary>当前宿主认领的引擎进程 PID（命令行带 /Automation 的那些）。</summary>
     public IReadOnlyList<int> OwnedProcessIds
@@ -170,6 +178,17 @@ public sealed class WordComHost : IDisposable
                         app = null;
                     }
                 }
+
+                if (app != null && RecycleAfterOperations > 0)
+                {
+                    _operationsOnEngine++;
+                    if (_operationsOnEngine >= RecycleAfterOperations)
+                    {
+                        Log?.Invoke($"引擎实例已处理 {_operationsOnEngine} 个请求，主动重启以回收内存与句柄。");
+                        ShutdownEngine(app, _owned);
+                        app = null;
+                    }
+                }
             }
         }
         catch (Exception ex)
@@ -207,6 +226,7 @@ public sealed class WordComHost : IDisposable
     {
         var before = CurrentEnginePids();
         var activatedAtUtc = DateTime.UtcNow;
+        _operationsOnEngine = 0;
 
         Word.Application app;
         try
@@ -248,6 +268,7 @@ public sealed class WordComHost : IDisposable
     private void ShutdownEngine(Word.Application? app, IReadOnlyList<OwnedProcess> owned)
     {
         Engine = null;
+        _operationsOnEngine = 0;
         if (app != null)
         {
             try { app.Quit(Word.WdSaveOptions.wdDoNotSaveChanges); }

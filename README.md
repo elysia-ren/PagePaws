@@ -2,7 +2,7 @@
 
 Windows 桌面程序：把 Word 文档或文件夹拖进来，勾选处理步骤，一次跑完，**原文件永不被修改**。
 
-当前进度：**M0–M4b 已完成**——引擎实测（Word + WPS 各 10/10）、界面骨架、深度查找替换、批量转 PDF、输出目录守卫、处理报告、崩溃日志、100 文件冒烟；M3 排版清洗包；M4a OpenXML 极速替换、提取原图、清理隐私元数据、另存为 .docx 与多步骤面板；M4b 双位数 EngineHost 进程外壳、JSON 行协议、引擎选择（Word→x64 宿主、WPS→x86 宿主）。剩余 M5 发布。
+当前进度：**M0–M5 本地项已完成**——引擎实测（Word + WPS 各 10/10）、界面骨架、深度查找替换、批量转 PDF、输出目录守卫、处理报告、崩溃日志、100 文件冒烟；M3 排版清洗包；M4a OpenXML 极速替换、提取原图、清理隐私元数据、另存为 .docx 与多步骤面板；M4b 双位数 EngineHost 进程外壳、JSON 行协议、引擎选择（Word→x64 宿主、WPS→x86 宿主）；M5 安装包（`dist/DocBatchMaster-Setup-0.1.0.exe`）、500×3 稳定性、使用说明与“关于”页。**仅剩纯 WPS 机器与无引擎机器两项外部环境真机验证。**
 
 ## 功能
 
@@ -40,6 +40,19 @@ dotnet test tests/DocBatchMaster.Tests -a x86   # 单元测试 + WPS Writer 集�
 
 两条测试通道都会真实启动后台引擎（隐藏窗口）；跑 x86 那一条前建议先保存并关闭自己打开的 WPS 文档。
 
+## 发布
+
+需要 .NET SDK 11 和 Inno Setup 6/7（用于生成安装包）。PowerShell 运行：
+
+```powershell
+./tools/Publish.ps1
+```
+
+- 发布目录：`publish/app`（`DocBatchMaster.UI.exe` + `hosts/x64/EngineHost.x64.exe` + `hosts/x86/EngineHost.x86.exe`）；
+- 安装包：`dist/DocBatchMaster-Setup-0.1.0.exe`（约 9 MB，框架依赖，需要本机有 .NET 10 Desktop Runtime）；
+- 安装包静默安装/启动/卸载已在本机验证；卸载会清理程序目录以及 `%LocalAppData%\DocBatchMaster`（日志/设置），不删除输出目录里的处理结果。
+- 使用说明见 [docs/使用说明.md](docs/使用说明.md)。
+
 ## 引擎实测工具
 
 ```powershell
@@ -58,4 +71,6 @@ tools/EngineProbe/bin/Debug/net10.0-windows/win-x86/EngineProbe.exe <工作目�
 - [docs/引擎兼容性记录.md](docs/引擎兼容性记录.md)：类型层比对、COM 注册、运行时实测记录
 - [docs/EngineHost协议.md](docs/EngineHost协议.md)：EngineHost 进程的 JSON 行协议、取消/崩溃重启机制
 - [docs/OpenXML性能对比.md](docs/OpenXML性能对比.md)：极速替换与深度替换的性能/能力对比
+- [docs/使用说明.md](docs/使用说明.md)：面向用户的操作说明与已知限制
+- [docs/发布说明.md](docs/发布说明.md)：发布包结构、安装/卸载验证与待外部环境验证项
 - [归档/](归档/)：过时版本的方案与计划

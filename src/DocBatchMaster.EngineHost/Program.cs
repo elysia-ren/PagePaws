@@ -35,6 +35,8 @@ async Task WriteAsync(EngineHostResponse response)
 
 using var wordHost = new WordComHost();
 wordHost.Log = message => Console.Error.WriteLine(message);
+// Word 连续自动化会累积句柄/内存；单实例最多处理 200 个请求后主动重启，对调用方透明
+wordHost.RecycleAfterOperations = 200;
 
 // 宿主被外部强杀时，由 Job Object 连带结束它启动的 Word/WPS 进程（这些进程是 DCOM 拉起的，不是宿主子进程）
 using var processJob = new EngineProcessJob();

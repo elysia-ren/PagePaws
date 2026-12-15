@@ -123,6 +123,7 @@
                 <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
                     <Button Content="打开输出文件夹" Command="{Binding OpenOutputFolderCommand}" Padding="8,2" Margin="0,0,6,0" />
                     <Button Content="打开日志目录" Command="{Binding OpenLogFolderCommand}" Padding="8,2" />
+                    <Button Content="关于" Command="{Binding OpenAboutCommand}" Padding="8,2" Margin="6,0,0,0" />
                 </StackPanel>
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto">

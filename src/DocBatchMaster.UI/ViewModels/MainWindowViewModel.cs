@@ -15,6 +15,7 @@ using DocBatchMaster.Engines.Hosting;
 using DocBatchMaster.Engines.Processors.DocEngine;
 using DocBatchMaster.Engines.Processors.Formatting;
 using DocBatchMaster.Engines.Processors.OpenXml;
+using DocBatchMaster.UI;
 using Microsoft.Win32;
 using Serilog;
 using EnginePref = DocBatchMaster.Engines.Com.EnginePreference;
@@ -504,6 +505,66 @@ public partial class MainWindowViewModel : ObservableObject
         {
             StatusText = $"打开日志文件夹失败：{ex.Message}";
         }
+    }
+
+    [RelayCommand]
+    private void OpenAbout()
+    {
+        var window = new AboutWindow(BuildAboutText());
+        if (Application.Current?.MainWindow is { } owner && !ReferenceEquals(owner, window))
+            window.Owner = owner;
+        window.ShowDialog();
+    }
+
+    private string BuildAboutText()
+    {
+        var version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+        var probe = EngineProbe.Detect();
+        var selection = _router.GetSelection();
+        var engineLine = selection.Found
+            ? $"{selection.Product}（{(selection.Bitness == EngineBitness.X64 ? "x64" : "x86")} 引擎宿主）"
+            : selection.NeedsUserChoice ? "已安装多个引擎，待选择" : "未检测到文档引擎";
+
+        return $"""
+            全能文档批处理工具箱（DocBatchMaster） v{version}
+
+            == 文档引擎 ==
+            64 位视图：{EngineProbeResult.NameOf(probe.Server64)}
+            32 位视图：{EngineProbeResult.NameOf(probe.Server32)}
+            当前选择：{engineLine}
+            （Microsoft Word 通过 EngineHost.x64.exe 调用，WPS Writer 通过 EngineHost.x86.exe 调用）
+
+            == 深度查找替换实测范围 ==
+            已在 Microsoft Word 16.0（x64）与 WPS Writer 12.0（x86）实测覆盖：
+            正文、表格、页眉页脚、页眉页脚里的文本框、组合形状与画布形状里的文本、
+            脚注尾注、批注、奇偶页页眉；未命中时不保存文件。
+            详见 docs/引擎兼容性记录.md。
+
+            == WPS 已知限制 ==
+            - 输入错误密码时当前 WPS 自动化实例会失效，宿主会自动重启；加密/损坏的 .docx 已在打开前预检拦截。
+            - 真正损坏的 .doc 可能卡到 3 分钟看门狗超时，随后自动重启引擎。
+            - 形状尺寸会对齐到 WPS 自身刻度（图片宽度可能有 0.25–0.75pt 级偏差）。
+            - 表格样式名使用本机语言（中文版为“网格型”，代码兼容 Table Grid 等英文别名）。
+            - 打开“修订”的文档时，替换会记录成修订，结果消息里会提示。
+            - 极速纯文本替换（OpenXML）只改正文主部件，不含页眉页脚、脚注尾注、批注；
+              加密或 .doc/.rtf 请先用“另存为 .docx”步骤。
+
+            == 许可证清单 ==
+            - .NET 10（MIT）
+            - WPF-UI 4.3.0（MIT）
+            - CommunityToolkit.Mvvm 8.4.2（MIT）
+            - Microsoft.Extensions.Hosting 11.0.1（MIT）
+            - Serilog 4.4.2 / Serilog.Sinks.File 8.0.0（Apache-2.0）
+            - DocumentFormat.OpenXml 3.5.1（MIT）
+            - System.Management 11.0.1（MIT）
+            - xUnit（测试用，Apache-2.0）
+            - lib/interop 下的互操作程序集由本机 WPS 类型库生成，不随程序对外再分发
+
+            == 文件位置 ==
+            设置：%LocalAppData%\DocBatchMaster\settings.json
+            日志：%LocalAppData%\DocBatchMaster\logs
+            处理报告：输出目录\_报告\
+            """;
     }
 
     private void RefreshEngineInfo()

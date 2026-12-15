@@ -1,0 +1,55 @@
+param(
+    [string]$Configuration = 'Release',
+    [string]$OutputRoot = '',
+    [switch]$SkipInstaller
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($OutputRoot)) { $OutputRoot = Join-Path $root 'publish' }
+$appDir = Join-Path $OutputRoot 'app'
+
+if (Test-Path $OutputRoot) { Remove-Item -Recurse -Force $OutputRoot }
+New-Item -ItemType Directory -Force -Path $appDir,
+    (Join-Path $appDir 'hosts\x64'), (Join-Path $appDir 'hosts\x86') | Out-Null
+
+Write-Host '==> 发布界面（x64，框架依赖）'
+dotnet publish (Join-Path $root 'src\DocBatchMaster.UI\DocBatchMaster.UI.csproj') `
+    -c $Configuration -r win-x64 --self-contained false -o $appDir --nologo
+if ($LASTEXITCODE -ne 0) { throw '界面发布失败' }
+
+Write-Host '==> 发布 x64 引擎宿主（→ Microsoft Word）'
+dotnet publish (Join-Path $root 'src\DocBatchMaster.EngineHost\x64\EngineHost.x64.csproj') `
+    -c $Configuration -o (Join-Path $appDir 'hosts\x64') --nologo
+if ($LASTEXITCODE -ne 0) { throw 'EngineHost.x64 发布失败' }
+
+Write-Host '==> 发布 x86 引擎宿主（→ WPS Writer）'
+dotnet publish (Join-Path $root 'src\DocBatchMaster.EngineHost\x86\EngineHost.x86.csproj') `
+    -c $Configuration -o (Join-Path $appDir 'hosts\x86') --nologo
+if ($LASTEXITCODE -ne 0) { throw 'EngineHost.x86 发布失败' }
+
+Copy-Item (Join-Path $root 'docs\使用说明.md') $appDir -Force
+Copy-Item (Join-Path $root 'README.md') $appDir -Force
+Write-Host "==> 发布目录：$appDir"
+
+if ($SkipInstaller) { return }
+
+$iscc = @(
+    'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+    'C:\Program Files\Inno Setup 6\ISCC.exe',
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 7\ISCC.exe'),
+    (Get-Command iscc -ErrorAction SilentlyContinue).Source
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+
+if (-not $iscc) {
+    Write-Warning '未找到 Inno Setup（ISCC.exe），跳过安装包生成；仅生成 publish\app。安装 Inno Setup 6 后重新运行本脚本即可。'
+    return
+}
+
+$dist = Join-Path $root 'dist'
+New-Item -ItemType Directory -Force -Path $dist | Out-Null
+Write-Host "==> 用 Inno Setup 生成安装包：$iscc"
+& $iscc "/O$dist" (Join-Path $root 'installer\DocBatchMaster.iss')
+if ($LASTEXITCODE -ne 0) { throw 'Inno Setup 编译失败' }
+Write-Host "==> 安装包输出：$dist"

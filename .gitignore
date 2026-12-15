@@ -100,6 +100,10 @@ StyleCopReport.xml
 *.log
 # 引擎实测日志是 M1.2 的实测记录，需要入库
 !tests/fixtures/probe-*.log
+
+# 发布产物由 tools/Publish.ps1 生成，不入库
+/publish/
+/dist/
 *.tlog
 *.vspscc
 *.vssscc

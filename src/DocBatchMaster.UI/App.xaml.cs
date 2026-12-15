@@ -7,6 +7,7 @@ using DocBatchMaster.Core.Pipeline;
 using DocBatchMaster.Core.Settings;
 using DocBatchMaster.Core.Templates;
 using DocBatchMaster.Engines.Com;
+using DocBatchMaster.Engines.Hosting;
 using DocBatchMaster.UI.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -62,13 +63,28 @@ public partial class App : Application
                 services.AddSingleton(new SettingsStore());
                 services.AddSingleton<WordComHost>();
                 services.AddSingleton<BatchPipelineExecutor>();
+                services.AddSingleton<EngineHostRouter>();
 
                 // 处理器自动注册：新增一个实现了 IFileProcessor 的类就会被发现，这里不用改。
+                // 需要 WordComHost 的文档引擎处理器在界面进程里只当作"元数据来源"，
+                // 真正执行时通过 RemoteEngineProcessor 走 EngineHost 进程（x64→Word，x86→WPS）。
                 var processorAssembly = typeof(WordComHost).Assembly;
+                var wordHostType = typeof(WordComHost);
                 foreach (var type in processorAssembly.GetTypes().Where(t =>
                              t is { IsAbstract: false, IsInterface: false } && typeof(IFileProcessor).IsAssignableFrom(t)))
                 {
-                    services.AddSingleton(typeof(IFileProcessor), type);
+                    if (type == typeof(RemoteEngineProcessor)) continue;    // 它是代理，不是具体处理器
+                    if (type.GetConstructor(new[] { wordHostType }) is not null)
+                    {
+                        services.AddSingleton(typeof(IFileProcessor), services =>
+                            new RemoteEngineProcessor(
+                                (IFileProcessor)ActivatorUtilities.CreateInstance(services, type),
+                                services.GetRequiredService<EngineHostRouter>()));
+                    }
+                    else
+                    {
+                        services.AddSingleton(typeof(IFileProcessor), type);
+                    }
                 }
 
                 services.AddSingleton<MainWindowViewModel>();
@@ -176,6 +192,7 @@ public partial class App : Application
                 var viewModel = _host.Services.GetService<MainWindowViewModel>();
                 viewModel?.CancelIfRunning();
                 viewModel?.SaveSettings();
+                _host.Services.GetService<EngineHostRouter>()?.Dispose();
                 _host.Services.GetService<WordComHost>()?.Dispose();
                 _host.StopAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
                 _host.Dispose();

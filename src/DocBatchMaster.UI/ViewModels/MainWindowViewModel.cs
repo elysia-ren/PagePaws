@@ -11,6 +11,7 @@ using DocBatchMaster.Core.Pipeline;
 using DocBatchMaster.Core.Reporting;
 using DocBatchMaster.Core.Settings;
 using DocBatchMaster.Engines.Com;
+using DocBatchMaster.Engines.Hosting;
 using DocBatchMaster.Engines.Processors.DocEngine;
 using DocBatchMaster.Engines.Processors.Formatting;
 using DocBatchMaster.Engines.Processors.OpenXml;
@@ -25,8 +26,18 @@ public partial class MainWindowViewModel : ObservableObject
     private static readonly IReadOnlySet<string> KnownDocumentExtensions =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".doc", ".docx", ".docm", ".rtf" };
 
+    // 处理器下拉框的固定顺序（反射取到的类型顺序不保证稳定）
+    private static readonly string[] ProcessorOrder =
+    [
+        "word.deep_replace", "word.to_pdf", "word.save_as_docx",
+        "word.cleanup", "word.unify_format", "word.watermark", "word.image_width", "word.table_style",
+        "openxml.fast_replace", "openxml.extract_images", "openxml.clean_metadata",
+    ];
+
     private readonly SettingsStore _settingsStore;
     private readonly BatchPipelineExecutor _executor;
+    private readonly EngineHostRouter _router;
+    private readonly List<IFileProcessor> _allProcessors;
     private readonly HashSet<string> _fileKeys = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _cancellation;
 
@@ -64,10 +75,17 @@ public partial class MainWindowViewModel : ObservableObject
 
     public string LogDirectory => App.LogDirectory;
 
-    public MainWindowViewModel(SettingsStore settingsStore, IEnumerable<IFileProcessor> processors, BatchPipelineExecutor executor)
+    public MainWindowViewModel(
+        SettingsStore settingsStore, IEnumerable<IFileProcessor> processors,
+        BatchPipelineExecutor executor, EngineHostRouter router)
     {
         _settingsStore = settingsStore;
         _executor = executor;
+        _router = router;
+        _allProcessors = processors
+            .OrderBy(p => IndexOfProcessor(p.Id))
+            .ThenBy(p => p.Name, StringComparer.CurrentCulture)
+            .ToList();
         var loaded = settingsStore.Load();
 
         var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
@@ -77,16 +95,12 @@ public partial class MainWindowViewModel : ObservableObject
             ? Path.Combine(documents, "DocBatchMaster输出")
             : loaded.OutputDirectory;
         _enginePreference = loaded.Engine;
+        _router.Preference = ParsePreference(_enginePreference);
         _windowWidth = loaded.WindowWidth;
         _windowHeight = loaded.WindowHeight;
         WindowMaximized = loaded.WindowMaximized;
 
-        foreach (var processor in processors)
-        {
-            AvailableProcessors.Add(processor);
-            SelectedProcessorToAdd ??= processor;
-        }
-
+        RebuildAvailableProcessors();
         RefreshEngineInfo();
         SaveSettings();
     }
@@ -95,8 +109,56 @@ public partial class MainWindowViewModel : ObservableObject
 
     partial void OnEnginePreferenceChanged(string value)
     {
+        _router.Preference = ParsePreference(value);
         RefreshEngineInfo();
+        RebuildAvailableProcessors();
         SaveSettings();
+    }
+
+    private static EnginePref ParsePreference(string value) => value switch
+    {
+        "MicrosoftWord" => EnginePref.MicrosoftWord,
+        "Wps" => EnginePref.Wps,
+        _ => EnginePref.Auto,
+    };
+
+    private static int IndexOfProcessor(string id)
+    {
+        var index = Array.IndexOf(ProcessorOrder, id);
+        return index >= 0 ? index : ProcessorOrder.Length;
+    }
+
+    /// <summary>没有可用文档引擎时，把文档引擎类处理器从"可添加步骤"列表里移除（路线 1 置灰/不可选），OpenXML 步骤照常列出。</summary>
+    private void RebuildAvailableProcessors()
+    {
+        var usableEngine = _router.TryGetUsableEngine(out _, out _);
+        var selected = SelectedProcessorToAdd;
+        AvailableProcessors.Clear();
+        foreach (var processor in _allProcessors)
+        {
+            if (processor is RemoteEngineProcessor && !usableEngine) continue;
+            AvailableProcessors.Add(processor);
+        }
+        SelectedProcessorToAdd = selected is not null && AvailableProcessors.Contains(selected)
+            ? selected
+            : AvailableProcessors.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// 两家文档引擎都装了、偏好还是"自动"时，第一次使用时弹一次选择并保存为默认引擎。
+    /// </summary>
+    public void EnsureEngineChoice()
+    {
+        if (EnginePreference != "Auto") return;
+        var selection = _router.GetSelection();
+        if (!selection.NeedsUserChoice) return;
+
+        var answer = MessageBox.Show(
+            "检测到 Microsoft Word 和 WPS Writer 都已安装。\n\n请选择默认文档引擎：\n\n「是」= Microsoft Word\n「否」= WPS Writer\n\n之后可以在右侧“文档引擎”下拉框里随时修改。",
+            "选择默认文档引擎",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        EnginePreference = answer == MessageBoxResult.Yes ? "MicrosoftWord" : "Wps";
     }
 
     public void SaveSettings()
@@ -254,6 +316,15 @@ public partial class MainWindowViewModel : ObservableObject
         {
             StatusText = "请先启用至少一个处理步骤";
             return;
+        }
+        if (enabledSteps.Any(s => s.Processor is RemoteEngineProcessor))
+        {
+            EnsureEngineChoice();
+            if (!_router.TryGetUsableEngine(out _, out var engineReason))
+            {
+                StatusText = engineReason;
+                return;
+            }
         }
         if (Files.Count == 0)
         {
@@ -438,26 +509,26 @@ public partial class MainWindowViewModel : ObservableObject
     private void RefreshEngineInfo()
     {
         var probe = EngineProbe.Detect();
-        var preference = EnginePreference switch
+        var selection = _router.GetSelection();
+        string choice;
+        if (selection.Found)
         {
-            "MicrosoftWord" => EnginePref.MicrosoftWord,
-            "Wps" => EnginePref.Wps,
-            _ => EnginePref.Auto,
-        };
-        var selection = EngineSelector.Select(probe, preference);
-        var choice = selection.Found
-            ? $"{selection.Product}（{(selection.Bitness == EngineBitness.X64 ? "64 位" : "32 位")}进程）"
-            : selection.NeedsUserChoice
-                ? "两家引擎都已安装，请在上方选择默认引擎"
-                : "未找到可用引擎";
-        var inProcessEngine = EngineProbeResult.NameOf(probe.ServerForThisProcess);
-        var note = selection.Found && selection.Bitness == EngineBitness.X86 && IntPtr.Size == 8
-            ? "\n注意：WPS 只注册在 32 位视图，当前界面是 64 位进程内引擎，暂时调用不到它；需等第二步的 x86 引擎宿主接入。"
-            : string.Empty;
+            var arch = selection.Bitness == EngineBitness.X64 ? "x64" : "x86";
+            choice = EngineHostLocator.Find(selection.Bitness) is null
+                ? $"{selection.Product}（{arch}）：找不到引擎宿主程序 EngineHost.{arch}.exe"
+                : $"{selection.Product}（经 {arch} 引擎宿主进程）";
+        }
+        else if (selection.NeedsUserChoice)
+        {
+            choice = "两家引擎都已安装，请选择默认引擎";
+        }
+        else
+        {
+            choice = "未找到可用引擎（文档引擎步骤不可用，OpenXML 步骤照常可用）";
+        }
 
         EngineInfoText =
             $"64 位视图：{EngineProbeResult.NameOf(probe.Server64)}；32 位视图：{EngineProbeResult.NameOf(probe.Server32)}\n" +
-            $"本版本（64 位进程内）实际可用：{inProcessEngine}\n" +
-            $"偏好选择：{choice}{note}";
+            $"当前选择：{choice}";
     }
 }

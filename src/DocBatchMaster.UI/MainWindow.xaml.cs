@@ -17,6 +17,7 @@ public partial class MainWindow : Window
         Width = viewModel.WindowWidth;
         Height = viewModel.WindowHeight;
         if (viewModel.WindowMaximized) WindowState = WindowState.Maximized;
+        Loaded += (_, _) => _viewModel.EnsureEngineChoice();
     }
 
     private void OnDragOver(object sender, DragEventArgs e)

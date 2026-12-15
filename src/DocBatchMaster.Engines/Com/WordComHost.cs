@@ -53,6 +53,16 @@ public sealed class WordComHost : IDisposable
     /// <summary>可选的日志回调，用于记录不影响使用但值得知道的情况。</summary>
     public Action<string>? Log { get; set; }
 
+    /// <summary>当前宿主认领的引擎进程 PID（命令行带 /Automation 的那些）。</summary>
+    public IReadOnlyList<int> OwnedProcessIds
+    {
+        get
+        {
+            try { return _owned.Select(p => p.Id).ToList(); }
+            catch (Exception) { return Array.Empty<int>(); }
+        }
+    }
+
     /// <param name="operationTimeout">单个操作最长允许占用引擎的时间，超过就结束引擎进程（防止个别文档把引擎卡死）。</param>
     /// <param name="activator">创建引擎实例的方式。测试里可以换成一个会抛异常的工厂。</param>
     public WordComHost(TimeSpan? operationTimeout = null, Func<EngineHandle>? activator = null)

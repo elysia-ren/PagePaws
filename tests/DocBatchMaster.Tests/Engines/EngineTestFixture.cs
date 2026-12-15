@@ -1,25 +1,36 @@
+using DocBatchMaster.Core.Interfaces;
 using DocBatchMaster.Engines.Com;
+using DocBatchMaster.Engines.Hosting;
 using DocBatchMaster.Engines.Processors.DocEngine;
 using DocBatchMaster.Engines.Processors.Formatting;
 using DocBatchMaster.Engines.Processors.OpenXml;
 
 namespace DocBatchMaster.Tests.Engines;
 
-/// <summary>整组引擎集成测试共用一个 WordComHost，避免每个测试都起停一次引擎。</summary>
+/// <summary>
+/// 整组引擎集成测试共用一套宿主：
+/// - Host 是本进程的 WordComHost，只用于测试里现场构造/检查文档（EngineDocBuilder）；
+/// - 所有文档引擎处理器都是 RemoteEngineProcessor，真正执行走 EngineHost 进程（M4b.5：全量测试经宿主路径重跑）。
+/// </summary>
 public sealed class EngineTestFixture : IDisposable
 {
     public EngineTestFixture()
     {
         Available = EngineProbe.Detect().Available;
         Host = new WordComHost();
-        DeepReplace = new WordDeepReplaceProcessor(Host);
-        ToPdf = new WordToPdfProcessor(Host);
-        Cleanup = new WordCleanupProcessor(Host);
-        UnifyFormat = new WordUnifyFormatProcessor(Host);
-        Watermark = new WordWatermarkProcessor(Host);
-        ImageWidth = new WordImageWidthProcessor(Host);
-        TableStyle = new WordTableStyleProcessor(Host);
-        SaveAsDocx = new WordSaveAsDocxProcessor(Host);
+        Router = new EngineHostRouter
+        {
+            Preference = IntPtr.Size == 8 ? EnginePreference.MicrosoftWord : EnginePreference.Wps,
+        };
+
+        DeepReplace = new RemoteEngineProcessor(new WordDeepReplaceProcessor(Host), Router);
+        ToPdf = new RemoteEngineProcessor(new WordToPdfProcessor(Host), Router);
+        Cleanup = new RemoteEngineProcessor(new WordCleanupProcessor(Host), Router);
+        UnifyFormat = new RemoteEngineProcessor(new WordUnifyFormatProcessor(Host), Router);
+        Watermark = new RemoteEngineProcessor(new WordWatermarkProcessor(Host), Router);
+        ImageWidth = new RemoteEngineProcessor(new WordImageWidthProcessor(Host), Router);
+        TableStyle = new RemoteEngineProcessor(new WordTableStyleProcessor(Host), Router);
+        SaveAsDocx = new RemoteEngineProcessor(new WordSaveAsDocxProcessor(Host), Router);
         FastReplace = new OpenXmlFastReplaceProcessor();
         ExtractImages = new OpenXmlExtractImagesProcessor();
         CleanMetadata = new OpenXmlCleanMetadataProcessor();
@@ -29,21 +40,23 @@ public sealed class EngineTestFixture : IDisposable
 
     public WordComHost Host { get; }
 
-    public WordDeepReplaceProcessor DeepReplace { get; }
+    public EngineHostRouter Router { get; }
 
-    public WordToPdfProcessor ToPdf { get; }
+    public IFileProcessor DeepReplace { get; }
 
-    public WordCleanupProcessor Cleanup { get; }
+    public IFileProcessor ToPdf { get; }
 
-    public WordUnifyFormatProcessor UnifyFormat { get; }
+    public IFileProcessor Cleanup { get; }
 
-    public WordWatermarkProcessor Watermark { get; }
+    public IFileProcessor UnifyFormat { get; }
 
-    public WordImageWidthProcessor ImageWidth { get; }
+    public IFileProcessor Watermark { get; }
 
-    public WordTableStyleProcessor TableStyle { get; }
+    public IFileProcessor ImageWidth { get; }
 
-    public WordSaveAsDocxProcessor SaveAsDocx { get; }
+    public IFileProcessor TableStyle { get; }
+
+    public IFileProcessor SaveAsDocx { get; }
 
     public OpenXmlFastReplaceProcessor FastReplace { get; }
 
@@ -51,7 +64,11 @@ public sealed class EngineTestFixture : IDisposable
 
     public OpenXmlCleanMetadataProcessor CleanMetadata { get; }
 
-    public void Dispose() => Host.Dispose();
+    public void Dispose()
+    {
+        Router.Dispose();
+        Host.Dispose();
+    }
 }
 
 [CollectionDefinition("Engine")]

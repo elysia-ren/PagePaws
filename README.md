@@ -2,7 +2,7 @@
 
 Windows 桌面程序：把 Word 文档或文件夹拖进来，勾选处理步骤，一次跑完，**原文件永不被修改**。
 
-当前进度：**M0–M4a 已完成**——引擎实测（Word + WPS 各 10/10）、界面骨架、深度查找替换、批量转 PDF、输出目录守卫、处理报告、崩溃日志、100 文件冒烟；M3 排版清洗包；M4a OpenXML 极速替换、提取原图、清理隐私元数据、另存为 .docx 与多步骤面板（上下移/启停/参数校验）。
+当前进度：**M0–M4b 已完成**——引擎实测（Word + WPS 各 10/10）、界面骨架、深度查找替换、批量转 PDF、输出目录守卫、处理报告、崩溃日志、100 文件冒烟；M3 排版清洗包；M4a OpenXML 极速替换、提取原图、清理隐私元数据、另存为 .docx 与多步骤面板；M4b 双位数 EngineHost 进程外壳、JSON 行协议、引擎选择（Word→x64 宿主、WPS→x86 宿主）。剩余 M5 发布。
 
 ## 功能
 
@@ -27,7 +27,8 @@ Windows 桌面程序：把 Word 文档或文件夹拖进来，勾选处理步骤
 ## 环境
 
 - Windows，.NET SDK 11（目标框架 `net10.0-windows`）
-- 文档引擎：Microsoft Word（64 位，当前第一步界面进程内可达）或 WPS Writer（32 位视图；需第二步 EngineHost 接入主界面）
+- 文档引擎：Microsoft Word（64 位视图）或 WPS Writer（32 位视图）；两者都通过对应的 `EngineHost.x64.exe` / `EngineHost.x86.exe` 进程调用，界面自身固定 64 位
+- 解决方案会同时构建两个 EngineHost 项目；界面在自身目录、`DBM_ENGINE_HOST_DIR` 环境变量或开发时仓库 `src/DocBatchMaster.EngineHost` 的 bin 目录里查找宿主 exe
 
 ## 构建与测试
 
@@ -55,4 +56,6 @@ tools/EngineProbe/bin/Debug/net10.0-windows/win-x86/EngineProbe.exe <工作目�
 - [开发方案.md](开发方案.md)：设计决策、技术选型、安全清单、风险
 - [开发计划.md](开发计划.md)：里程碑与任务状态
 - [docs/引擎兼容性记录.md](docs/引擎兼容性记录.md)：类型层比对、COM 注册、运行时实测记录
+- [docs/EngineHost协议.md](docs/EngineHost协议.md)：EngineHost 进程的 JSON 行协议、取消/崩溃重启机制
+- [docs/OpenXML性能对比.md](docs/OpenXML性能对比.md)：极速替换与深度替换的性能/能力对比
 - [归档/](归档/)：过时版本的方案与计划

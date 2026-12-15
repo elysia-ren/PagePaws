@@ -1,0 +1,29 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # 先验证标准构建：这也保证解决方案引用的 EngineHost 两个 csproj 真实存在，
+      # 避免 .gitignore 等规则把项目文件挡在仓库之外。
+      - name: Build solution
+        run: dotnet build DocBatchMaster.slnx --nologo
+
+      # 只跑不依赖 Word/WPS 的 Core 与 OpenXML 单元测试；
+      # 真实引擎集成测试需要装有 Word/WPS 的 Windows 环境单独执行。
+      - name: Run engine-independent tests
+        run: >
+          dotnet test tests/DocBatchMaster.Tests -a x64 --nologo
+          --filter "FullyQualifiedName~DocBatchMaster.Tests.Core|FullyQualifiedName~OpenXmlReplaceTests|FullyQualifiedName~OpenXmlExtractAndMetadataTests|FullyQualifiedName~OpenXmlAtomicityTests"

@@ -74,13 +74,15 @@ public sealed class BatchPipelineExecutor
         CancellationToken token)
     {
         string? workingPath = null;
+        FileContext? context = null;
         try
         {
-            workingPath = Path.GetFullPath(Path.Combine(outputRoot, input.RelativePath));
+            var requestedPath = Path.GetFullPath(Path.Combine(outputRoot, input.RelativePath));
+            workingPath = PathNormalizer.UniquePath(requestedPath);
             Directory.CreateDirectory(Path.GetDirectoryName(workingPath)!);
-            File.Copy(input.SourcePath, workingPath, overwrite: true);      // 从这一刻起只动副本
+            File.Copy(input.SourcePath, workingPath, overwrite: false);     // 唯一路径，不会覆盖已有结果/手工文件
 
-            var context = new FileContext
+            context = new FileContext
             {
                 OriginalPath = input.SourcePath,
                 WorkingPath = workingPath,
@@ -103,7 +105,7 @@ public sealed class BatchPipelineExecutor
                 var result = await step.Processor.ExecuteAsync(step.Options, context, token).ConfigureAwait(false);
                 if (!result.IsSuccess)
                 {
-                    return new FileBatchResult(input, FileOutcome.Failed, $"「{step.Processor.Name}」失败：{result.Message}", workingPath);
+                    return new FileBatchResult(input, FileOutcome.Failed, $"「{step.Processor.Name}」失败：{result.Message}", context.WorkingPath);
                 }
 
                 if (result.IsSkipped)
@@ -116,14 +118,15 @@ public sealed class BatchPipelineExecutor
                 if (!string.IsNullOrEmpty(result.OutputFilePath) && File.Exists(result.OutputFilePath))
                 {
                     context.WorkingPath = result.OutputFilePath;                  // 上一步的产物交给下一步
+                    workingPath = context.WorkingPath;
                 }
             }
 
             if (token.IsCancellationRequested)
-                return new FileBatchResult(input, FileOutcome.Cancelled, "已取消", workingPath);
+                return new FileBatchResult(input, FileOutcome.Cancelled, "已取消", context.WorkingPath);
 
             if (done == 0)
-                return new FileBatchResult(input, FileOutcome.Skipped, "没有适用于该文件的步骤", workingPath);
+                return new FileBatchResult(input, FileOutcome.Skipped, "没有适用于该文件的步骤", context.WorkingPath);
 
             var note = skipped > 0 ? $"，跳过 {skipped} 步" : string.Empty;
             return new FileBatchResult(input, FileOutcome.Success, $"完成 {done} 步{note}", context.WorkingPath);
@@ -131,11 +134,11 @@ public sealed class BatchPipelineExecutor
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             var reason = ex is IOException ? "文件无法读取或被占用" : ex.Message;
-            return new FileBatchResult(input, FileOutcome.Failed, reason, workingPath);
+            return new FileBatchResult(input, FileOutcome.Failed, reason, context?.WorkingPath ?? workingPath);
         }
         catch (OperationCanceledException)
         {
-            return new FileBatchResult(input, FileOutcome.Cancelled, "已取消", workingPath);
+            return new FileBatchResult(input, FileOutcome.Cancelled, "已取消", context?.WorkingPath ?? workingPath);
         }
     }
 }

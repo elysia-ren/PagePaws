@@ -12,9 +12,29 @@ public static class PathNormalizer
     public static string Normalize(string path)
     {
         var full = Path.GetFullPath(path);
-        var buffer = new StringBuilder(1024);
-        var length = GetLongPathNameW(full, buffer, (uint)buffer.Capacity);
-        return length > 0 ? buffer.ToString(0, (int)length) : full;
+        var capacity = 1024;
+        while (true)
+        {
+            var buffer = new StringBuilder(capacity);
+            var length = GetLongPathNameW(full, buffer, (uint)buffer.Capacity);
+            if (length == 0) return full;
+            if (length < capacity) return buffer.ToString(0, (int)length);
+            capacity = checked((int)length);
+        }
+    }
+
+    /// <summary>如果目标文件已存在，返回同目录下加 _2、_3… 的不冲突路径；不存在时原样返回。</summary>
+    public static string UniquePath(string path)
+    {
+        if (!File.Exists(path)) return path;
+        var directory = Path.GetDirectoryName(path) ?? string.Empty;
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var extension = Path.GetExtension(path);
+        for (var n = 2; ; n++)
+        {
+            var candidate = Path.Combine(directory, $"{stem}_{n}{extension}");
+            if (!File.Exists(candidate)) return candidate;
+        }
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

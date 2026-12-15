@@ -67,4 +67,24 @@ public sealed class BatchReportWriterTests
         Assert.True(File.Exists(first));
         Assert.True(File.Exists(second));
     }
+
+    [Fact]
+    public void NeutralizesSpreadsheetFormulaInjectionInTextFields()
+    {
+        using var folder = new TempFolder().Create();
+        var results = new[]
+        {
+            Result("=HYPERLINK(\"https://example.com\",\"打开文件\").docx", "+cmd.docx", FileOutcome.Failed, "@SUM(1+1)"),
+            Result("normal.docx", "-1+1.docx", FileOutcome.Failed, "  =SUM(1+1)"),
+        };
+
+        var path = BatchReportWriter.Write(folder.FullPath, results, new DateTime(2026, 12, 15, 10, 20, 30));
+        var text = File.ReadAllText(path, Encoding.UTF8);
+
+        Assert.Contains("\"'=HYPERLINK", text);
+        Assert.Contains("'+cmd.docx", text);
+        Assert.Contains("'@SUM(1+1)", text);
+        Assert.Contains("'-1+1.docx", text);
+        Assert.Contains("'  =SUM(1+1)", text);
+    }
 }

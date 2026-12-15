@@ -38,7 +38,10 @@ internal static class OpenXmlSupport
 
         try
         {
-            using var document = WordprocessingDocument.Open(path, isEditable: true);
+            // 关键：关闭 AutoSave。OpenXML SDK 默认 AutoSave=true，即使这里校验失败或
+            // 取消/异常提前退出，document 释放时也会把内存里的修改写回文件，破坏“失败即回滚”。
+            var openSettings = new OpenSettings { AutoSave = false };
+            using var document = WordprocessingDocument.Open(path, isEditable: true, openSettings);
             token.ThrowIfCancellationRequested();
             var (result, modified) = body(document);
             if (!result.IsSuccess || !modified) return result;

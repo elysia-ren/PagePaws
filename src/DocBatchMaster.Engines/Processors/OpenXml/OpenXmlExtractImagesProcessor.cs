@@ -2,6 +2,7 @@ using System.Text;
 using DocumentFormat.OpenXml.Packaging;
 using DocBatchMaster.Core;
 using DocBatchMaster.Core.Interfaces;
+using DocBatchMaster.Core.Reporting;
 
 namespace DocBatchMaster.Engines.Processors.OpenXml;
 
@@ -82,11 +83,11 @@ public sealed class OpenXmlExtractImagesProcessor : FileProcessorBase<ExtractIma
 
                 var size = new FileInfo(destination).Length;
                 manifest.Append(extracted + 1).Append(',')
-                    .Append(Csv(fileName)).Append(',')
-                    .Append(Csv(partUri)).Append(',')
-                    .Append(Csv(imagePart.ContentType)).Append(',')
+                .Append(CsvText.Field(fileName)).Append(',')
+                .Append(CsvText.Field(partUri)).Append(',')
+                .Append(CsvText.Field(imagePart.ContentType)).Append(',')
                     .Append(size).Append(',')
-                    .Append(Csv(Path.GetFileName(context.OriginalPath)))
+                .Append(CsvText.Field(Path.GetFileName(context.OriginalPath)))
                     .Append("\r\n");
                 extracted++;
             }
@@ -146,10 +147,4 @@ public sealed class OpenXmlExtractImagesProcessor : FileProcessorBase<ExtractIma
         _ => ".bin",
     };
 
-    private static string Csv(string? value)
-    {
-        value ??= string.Empty;
-        if (value.IndexOfAny([',', '"', '\r', '\n']) < 0) return value;
-        return "\"" + value.Replace("\"", "\"\"") + "\"";
-    }
 }

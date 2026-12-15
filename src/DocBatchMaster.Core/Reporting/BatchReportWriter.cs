@@ -44,10 +44,5 @@ public static class BatchReportWriter
         _ => outcome.ToString(),
     };
 
-    private static string Field(string? value)
-    {
-        value ??= string.Empty;
-        if (value.IndexOfAny([',', '"', '\r', '\n']) < 0) return value;
-        return "\"" + value.Replace("\"", "\"\"") + "\"";
-    }
+    private static string Field(string? value) => CsvText.Field(value);
 }

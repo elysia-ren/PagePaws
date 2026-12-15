@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -44,6 +45,7 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly Queue<ResultEntryViewModel> _pendingResults = new();
     private readonly List<ResultEntryViewModel> _allResultEntries = new();
     private DispatcherTimer? _resultFlushTimer;
+    private DispatcherTimer? _settingsSaveTimer;
     private bool _acceptProgress;
     private const int MaxDisplayedResults = 500;
     private CancellationTokenSource? _cancellation;
@@ -80,6 +82,8 @@ public partial class MainWindowViewModel : ObservableObject
 
     public bool WindowMaximized { get; set; }
 
+    public bool IsEditingEnabled => !IsRunning;
+
     public string LogDirectory => App.LogDirectory;
 
     public MainWindowViewModel(
@@ -112,7 +116,17 @@ public partial class MainWindowViewModel : ObservableObject
         SaveSettings();
     }
 
-    partial void OnOutputDirectoryChanged(string value) => SaveSettings();
+    partial void OnOutputDirectoryChanged(string value)
+    {
+        // 输入路径时防抖，避免每敲一个字符都写一次 settings.json
+        if (_settingsSaveTimer is null)
+        {
+            _settingsSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
+            _settingsSaveTimer.Tick += (_, _) => SaveSettings();
+        }
+        _settingsSaveTimer.Stop();
+        _settingsSaveTimer.Start();
+    }
 
     partial void OnEnginePreferenceChanged(string value)
     {
@@ -169,6 +183,7 @@ public partial class MainWindowViewModel : ObservableObject
 
     public void SaveSettings()
     {
+        _settingsSaveTimer?.Stop();
         var settings = new AppSettings
         {
             Engine = EnginePreference,
@@ -374,7 +389,8 @@ public partial class MainWindowViewModel : ObservableObject
         try
         {
             StatusText = $"开始处理 {inputs.Count} 个文件…";
-            var steps = enabledSteps.Select(s => new PipelineStep(s.Processor, s.Options)).ToList();
+            // 参数快照：真正独立的一批对象；开始后即使界面绑定值变化也不影响本批执行。
+            var steps = enabledSteps.Select(s => new PipelineStep(s.Processor, CloneOptions(s.Options))).ToList();
             var progress = new Progress<BatchProgress>(OnProgress);
             var summary = await _executor.ExecuteBatchAsync(inputs, steps, outputRoot, progress, _cancellation.Token);
 
@@ -451,6 +467,16 @@ public partial class MainWindowViewModel : ObservableObject
     {
         _resultFlushTimer?.Stop();
         _pendingResults.Clear();
+    }
+
+    partial void OnIsRunningChanged(bool value) => OnPropertyChanged(nameof(IsEditingEnabled));
+
+    private static object CloneOptions(object options)
+    {
+        var type = options.GetType();
+        var json = JsonSerializer.Serialize(options, type);
+        return JsonSerializer.Deserialize(json, type)
+               ?? throw new InvalidOperationException($"无法复制步骤参数：{type.Name}");
     }
 
     private static string? ValidateStepOptions(object options) => options switch

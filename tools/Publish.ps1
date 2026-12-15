@@ -7,9 +7,19 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($OutputRoot)) { $OutputRoot = Join-Path $root 'publish' }
-$appDir = Join-Path $OutputRoot 'app'
-
-if (Test-Path $OutputRoot) { Remove-Item -Recurse -Force $OutputRoot }
+$rootFull = [IO.Path]::GetFullPath($root).TrimEnd('\', '/')
+$outputFull = [IO.Path]::GetFullPath($OutputRoot).TrimEnd('\', '/')
+$outputRootOfDrive = [IO.Path]::GetPathRoot($outputFull).TrimEnd('\', '/')
+if ($outputFull -ieq $outputRootOfDrive) { throw "发布输出目录不能是磁盘根目录：$OutputRoot" }
+if ($outputFull -ieq $rootFull -or $rootFull.StartsWith($outputFull + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "发布输出目录不能是仓库根目录或它的父目录：$OutputRoot"
+}
+$appDir = Join-Path $outputFull 'app'
+$appFull = [IO.Path]::GetFullPath($appDir)
+if ($appFull -ieq [IO.Path]::GetPathRoot($appFull).TrimEnd('\', '/') -or $appFull -ieq $rootFull) {
+    throw "拒绝清理不安全的发布目录：$appFull"
+}
+if (Test-Path $appFull) { Remove-Item -Recurse -Force $appFull }
 New-Item -ItemType Directory -Force -Path $appDir,
     (Join-Path $appDir 'hosts\x64'), (Join-Path $appDir 'hosts\x86') | Out-Null
 
@@ -19,12 +29,12 @@ dotnet publish (Join-Path $root 'src\DocBatchMaster.UI\DocBatchMaster.UI.csproj'
 if ($LASTEXITCODE -ne 0) { throw '界面发布失败' }
 
 Write-Host '==> 发布 x64 引擎宿主（→ Microsoft Word）'
-dotnet publish (Join-Path $root 'src\DocBatchMaster.EngineHost\x64\EngineHost.x64.csproj') `
+dotnet publish (Join-Path $root 'src\DocBatchMaster.EngineHost\EngineHost.X64\EngineHost.X64.csproj') `
     -c $Configuration --self-contained false -o (Join-Path $appDir 'hosts\x64') --nologo
 if ($LASTEXITCODE -ne 0) { throw 'EngineHost.x64 发布失败' }
 
 Write-Host '==> 发布 x86 引擎宿主（→ WPS Writer）'
-dotnet publish (Join-Path $root 'src\DocBatchMaster.EngineHost\x86\EngineHost.x86.csproj') `
+dotnet publish (Join-Path $root 'src\DocBatchMaster.EngineHost\EngineHost.X86\EngineHost.X86.csproj') `
     -c $Configuration --self-contained false -o (Join-Path $appDir 'hosts\x86') --nologo
 if ($LASTEXITCODE -ne 0) { throw 'EngineHost.x86 发布失败' }
 

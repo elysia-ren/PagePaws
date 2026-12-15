@@ -2,8 +2,8 @@
   <Folder Name="/src/">
     <Project Path="src/DocBatchMaster.Core/DocBatchMaster.Core.csproj" />
     <Project Path="src/DocBatchMaster.Engines/DocBatchMaster.Engines.csproj" />
-    <Project Path="src/DocBatchMaster.EngineHost/x64/EngineHost.x64.csproj" />
-    <Project Path="src/DocBatchMaster.EngineHost/x86/EngineHost.x86.csproj" />
+    <Project Path="src/DocBatchMaster.EngineHost/EngineHost.X64/EngineHost.X64.csproj" />
+    <Project Path="src/DocBatchMaster.EngineHost/EngineHost.X86/EngineHost.X86.csproj" />
     <Project Path="src/DocBatchMaster.UI/DocBatchMaster.UI.csproj" />
   </Folder>
   <Folder Name="/tests/">

@@ -232,30 +232,53 @@ public sealed class WordComHost : IDisposable
         try
         {
             app = _activator().App;
-            app.Visible = false;
-            app.DisplayAlerts = Word.WdAlertLevel.wdAlertsNone;     // 禁止一切弹窗阻塞后台线程
-            app.ScreenUpdating = false;
         }
         catch (COMException ex)
         {
             throw new EngineUnavailableException(DescribeActivationFailure(ex), ex);
         }
 
+        // 先确认这次激活确实创建了我们自己的新 /Automation 进程，再做任何会修改
+        // 可见性/选项的操作。若无法确认（COM 可能复用了用户已打开的实例，或 WMI 不可用），
+        // 宁可让本次操作失败，也绝不隐藏或关闭用户正在使用的 Word/WPS。
+        var owned = FindOwnedProcesses(before, activatedAtUtc);
+        if (owned.Count == 0)
+        {
+            try { Marshal.FinalReleaseComObject(app); }
+            catch (Exception) { /* 已经释放或进程已退出 */ }
+            throw new EngineUnavailableException(
+                "无法确认文档引擎进程所有权：这次激活没有产生新的 /Automation 引擎进程" +
+                "（可能复用了已打开的用户实例，或系统 WMI 不可用）。" +
+                "为避免隐藏或关闭你正在使用的 Word/WPS，本次未处理；请关闭已打开的 Word/WPS 后重试。");
+        }
+
+        try
+        {
+            app.Visible = false;
+            app.DisplayAlerts = Word.WdAlertLevel.wdAlertsNone;     // 禁止一切弹窗阻塞后台线程
+            app.ScreenUpdating = false;
+        }
+        catch (COMException ex)
+        {
+            try { Marshal.FinalReleaseComObject(app); }
+            catch (Exception) { /* 已经释放 */ }
+            try { KillAll(owned); }
+            catch (Exception) { /* 清理尽力而为 */ }
+            foreach (var process in owned) process.Dispose();
+            _owned = new();
+            throw new EngineUnavailableException($"无法初始化文档引擎：{ex.Message}", ex);
+        }
+
         // 禁止文档里的宏在后台运行。个别引擎不支持这个设置时跳过并记日志。
         try { app.AutomationSecurity = Office.MsoAutomationSecurity.msoAutomationSecurityForceDisable; }
         catch (COMException ex) { Log?.Invoke($"无法设置 AutomationSecurity，建议检查引擎的宏安全设置：{ex.Message}"); }
 
-        var owned = FindOwnedProcesses(before, activatedAtUtc);
         var product = owned.Any(p => p.IsWps) ? "WPS Writer" : "Microsoft Word";
         var version = "未知版本";
         try { version = app.Version; }
         catch (COMException) { /* 读不到版本不影响使用 */ }
 
-        Engine = new EngineInfo(product, version, owned.Count > 0 ? owned[0].Id : 0);
-        if (owned.Count == 0)
-            Log?.Invoke("激活后未发现新的自动化进程：引擎可能复用了已存在的实例。");
-        else if (owned.Any(p => !p.CommandLineVerified))
-            Log?.Invoke("部分引擎进程按“启动时间 + 同会话 + 无可见主窗口”辅助认领（WMI 不可用或命令行不含 automation），将一并纳入看门狗与 JobObject 生命周期管理。");
+        Engine = new EngineInfo(product, version, owned[0].Id);
 
         // WPS 有关闭最后一个文档就退出的行为：留一个隐藏的空文档占位，批次里才能连续处理多个文件。
         // 这个文档只在 Exit 时由 Quit 一起丢弃（不保存）。
@@ -271,10 +294,13 @@ public sealed class WordComHost : IDisposable
     {
         Engine = null;
         _operationsOnEngine = 0;
-        if (app != null)
+        if (app != null && owned.Count > 0)
         {
             try { app.Quit(Word.WdSaveOptions.wdDoNotSaveChanges); }
             catch (Exception) { /* 引擎已经不在了 */ }
+        }
+        if (app != null)
+        {
             try { Marshal.FinalReleaseComObject(app); }
             catch (Exception) { /* 已经释放过，或者引擎已经死了 */ }
         }
@@ -438,10 +464,9 @@ public sealed class WordComHost : IDisposable
         }
 
         /// <summary>
-        /// 首先认命令行里带 automation 的进程：那是 COM 替我们启动的实例。
-        /// 如果 WMI 不可用（精简系统 / WMI 服务被禁）或命令行不含 automation（新版 WPS 的子进程），
-        /// 则退而用：同一用户会话、激活后才启动、没有可见主窗口。这样既能在 WMI 缺失时保住
-        /// 看门狗与 JobObject 兜底，又尽量不误认用户自己打开的引擎窗口。
+        /// 只认命令行里带 automation 的新进程：那是 COM 替我们启动的实例。
+        /// WMI 不可用、拿不到命令行、启动时间对不上或命令行没有 automation 时一律返回 null，
+        /// 由上层拒绝启动引擎；宁可失败，也不臆测进程所有权去隐藏/关闭用户已有的窗口。
         /// </summary>
         public static OwnedProcess? TryCreate(Process process, DateTime activatedAtUtc)
         {
@@ -467,15 +492,10 @@ public sealed class WordComHost : IDisposable
                 }
                 catch (Exception ex) when (ex is ManagementException or InvalidOperationException or Win32Exception)
                 {
-                    // WMI 不可用：走下面的启动时间 + 无主窗口兜底
+                    // WMI 不可用：无法证明进程归属，不认领
+                    return null;
                 }
-
-                // 保守兜底：同一会话、激活后新出现、没有可见主窗口的 WINWORD/wps。
-                // 用户自己双击打开的 Word/WPS 通常已有主窗口；真正拿不到任何证据时仍不认领。
-                var currentSession = Process.GetCurrentProcess().SessionId;
-                if (process.SessionId != currentSession) return null;
-                if (process.MainWindowHandle != IntPtr.Zero) return null;
-                return new OwnedProcess(process, startTimeUtc, commandLineVerified: false);
+                return null;
             }
             catch (Exception ex) when (ex is ManagementException or InvalidOperationException or Win32Exception or NotSupportedException)
             {

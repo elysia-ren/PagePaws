@@ -143,6 +143,25 @@ public sealed class ProcessorIntegrationTests(EngineTestFixture engine)
         Assert.Equal("%PDF", Encoding.ASCII.GetString(bytes, 0, 4));
     }
 
+    [Fact]
+    public async Task ToPdf_DoesNotDeleteOrOverwriteExistingPdf()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var working = RepoFixtures.Copy("basic.docx", folder.Folder("src"));
+        var existing = Path.ChangeExtension(working, ".pdf");
+        await File.WriteAllTextAsync(existing, "user-existing-pdf");
+
+        var result = await ((IFileProcessor)engine.ToPdf).ExecuteAsync(new ToPdfOptions(), Context(working), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.NotNull(result.OutputFilePath);
+        Assert.EndsWith("_2.pdf", result.OutputFilePath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("user-existing-pdf", await File.ReadAllTextAsync(existing));
+        Assert.Equal("%PDF", Encoding.ASCII.GetString(File.ReadAllBytes(result.OutputFilePath!), 0, 4));
+    }
+
     /// <summary>M2.7 首次冒烟：100 个混合文档走完整流水线（深度替换 + 转 PDF）。按计划只在 x64/Word 单通道跑。</summary>
     [Fact]
     public async Task FullBatchOf100MixedDocumentsKeepsOriginalFilesAndProducesReplacementsAndPdfs()

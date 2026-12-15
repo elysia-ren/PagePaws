@@ -110,6 +110,46 @@ public sealed class BatchPipelineExecutorTests
         Assert.Equal("original-docx", await File.ReadAllTextAsync(docx));
     }
 
+    [Fact]
+    public async Task ExistingOutputFileIsPreservedAndNewResultGetsAUniqueName()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("a.docx", "new-content");
+        var output = folder.Folder("Output");
+        Directory.CreateDirectory(output);
+        var existing = Path.Combine(output, "a.docx");
+        await File.WriteAllTextAsync(existing, "old-result");
+
+        var summary = await Run(folder, [Step(Ok())], [source]);
+
+        var result = Assert.Single(summary.Results);
+        Assert.Equal(FileOutcome.Success, result.Outcome);
+        Assert.EndsWith("a_2.docx", result.FinalPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("old-result", await File.ReadAllTextAsync(existing));
+        Assert.Equal("new-content", await File.ReadAllTextAsync(result.FinalPath!));
+    }
+
+    [Fact]
+    public async Task FailedStepReportsLatestIntermediatePath()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("试卷.doc", "old");
+        var saveAs = new FakeProcessor("t.saveas", context =>
+        {
+            var target = Path.ChangeExtension(context.WorkingPath, ".docx");
+            File.WriteAllText(target, "converted");
+            return ProcessResult.Ok("converted", target);
+        }, [".doc"]);
+        var failing = new FakeProcessor("t.fail", _ => ProcessResult.Fail("后续失败"));
+
+        var summary = await Run(folder, [Step(saveAs), Step(failing)], [source]);
+
+        var result = Assert.Single(summary.Results);
+        Assert.Equal(FileOutcome.Failed, result.Outcome);
+        Assert.EndsWith(Path.Combine("Output", "试卷.docx"), result.FinalPath, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(result.FinalPath));
+    }
+
     // ---- 跳过与失败 ----
 
     [Fact]

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using DocBatchMaster.Core;
+using DocBatchMaster.Core.Files;
 using DocBatchMaster.Core.Interfaces;
 using DocBatchMaster.Engines.Com;
 
@@ -34,7 +35,7 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
 
     private static ProcessResult Export(EngineHandle handle, FileContext context)
     {
-        var pdfPath = Path.ChangeExtension(context.WorkingPath, ".pdf");
+        var pdfPath = PathNormalizer.UniquePath(Path.ChangeExtension(context.WorkingPath, ".pdf"));
         var rcws = new ComScope();
         try
         {
@@ -50,8 +51,6 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
                 NoEncodingDialog: true));
             try
             {
-                if (File.Exists(pdfPath)) File.Delete(pdfPath);
-
                 doc.ExportAsFixedFormat(
                     OutputFileName: pdfPath,
                     ExportFormat: Word.WdExportFormat.wdExportFormatPDF,

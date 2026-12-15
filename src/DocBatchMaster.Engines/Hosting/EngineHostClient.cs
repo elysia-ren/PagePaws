@@ -58,6 +58,7 @@ public sealed class EngineHostClient : IDisposable
             if (_disposed) throw new ObjectDisposedException(nameof(EngineHostClient));
             if (_process is { HasExited: false }) return;
             CleanupLocked();
+            while (_stderrLines.TryDequeue(out _)) { }   // 新宿主实例的诊断信息重新开始
             if (!File.Exists(_executablePath))
                 throw new EngineHostException($"找不到文档引擎宿主程序：{_executablePath}");
 

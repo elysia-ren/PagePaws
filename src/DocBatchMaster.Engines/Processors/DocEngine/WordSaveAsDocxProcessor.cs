@@ -1,4 +1,5 @@
 using DocBatchMaster.Core;
+using DocBatchMaster.Core.Files;
 using DocBatchMaster.Core.Interfaces;
 using DocBatchMaster.Engines.Com;
 using DocBatchMaster.Engines.Processors.Formatting;
@@ -30,7 +31,7 @@ public sealed class WordSaveAsDocxProcessor(WordComHost host) : FileProcessorBas
 
         return WordFormattingRunner.RunAsync(host, context, token, (_, doc, _, _) =>
         {
-            var target = UniqueDocxPath(context.WorkingPath);
+            var target = PathNormalizer.UniquePath(Path.ChangeExtension(context.WorkingPath, ".docx"));
             doc.SaveAs2(target, Word.WdSaveFormat.wdFormatXMLDocument);
             return File.Exists(target)
                 ? ProcessResult.Ok("已另存为 .docx", target)
@@ -38,13 +39,4 @@ public sealed class WordSaveAsDocxProcessor(WordComHost host) : FileProcessorBas
         });
     }
 
-    private static string UniqueDocxPath(string workingPath)
-    {
-        var directory = Path.GetDirectoryName(workingPath)!;
-        var stem = Path.GetFileNameWithoutExtension(workingPath);
-        var candidate = Path.Combine(directory, stem + ".docx");
-        for (var n = 2; File.Exists(candidate); n++)
-            candidate = Path.Combine(directory, $"{stem}_{n}.docx");
-        return candidate;
-    }
 }

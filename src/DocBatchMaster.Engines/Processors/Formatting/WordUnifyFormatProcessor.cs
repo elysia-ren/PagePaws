@@ -21,6 +21,18 @@ public sealed class UnifyFormatOptions
 
     /// <summary>按段落大纲级别识别标题（1–9 级），标题段落跳过。</summary>
     public bool SkipHeadingStyles { get; set; } = true;
+
+    /// <summary>是否同时处理表格内段落（默认是）。</summary>
+    public bool ApplyToTables { get; set; } = true;
+
+    /// <summary>段前间距（磅，0 表示不修改）。</summary>
+    public double SpaceBefore { get; set; }
+
+    /// <summary>段后间距（磅，0 表示不修改）。</summary>
+    public double SpaceAfter { get; set; }
+
+    /// <summary>段落对齐：不修改/左对齐/居中/右对齐/两端对齐。</summary>
+    public string Alignment { get; set; } = "不修改";
 }
 
 /// <summary>统一正文与表格段落的字体（中西文分开设置）、字号、首行缩进与行距；标题样式可跳过。</summary>
@@ -43,6 +55,10 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
             return Task.FromResult(ProcessResult.Fail("至少设置一项要统一的格式"));
         if (options.FontSize < 0 || options.FirstLineIndentChars < 0 || options.LineSpacingMultiple < 0)
             return Task.FromResult(ProcessResult.Fail("字号、首行缩进和行距不能为负数"));
+        if (options.SpaceBefore < 0 || options.SpaceAfter < 0)
+            return Task.FromResult(ProcessResult.Fail("段前/段后间距不能为负数"));
+        if (options.Alignment is not ("不修改" or "左对齐" or "居中" or "右对齐" or "两端对齐" or ""))
+            return Task.FromResult(ProcessResult.Fail("段落对齐方式应为“不修改”“左对齐”“居中”“右对齐”或“两端对齐”"));
 
         return WordFormattingRunner.RunAsync(host, context, token,
             (_, doc, rcws, t) => Process(options, doc, rcws, context, t));
@@ -79,6 +95,7 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
             try { text = range.Text ?? string.Empty; }
             catch (COMException) { continue; }
             if (text.TrimEnd('\r', '\a', '\x07').Length == 0) continue;    // 空段落不处理
+            if (!options.ApplyToTables && InTable(range)) continue;
 
             try
             {
@@ -133,6 +150,30 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
         if (options.LineSpacingMultiple > 0 && ApplyLineSpacing(format, options.LineSpacingMultiple))
             changed = true;
 
+        if (options.SpaceBefore > 0 && Math.Abs(format.SpaceBefore - options.SpaceBefore) > 0.01)
+        {
+            format.SpaceBefore = (float)options.SpaceBefore;
+            changed = true;
+        }
+        if (options.SpaceAfter > 0 && Math.Abs(format.SpaceAfter - options.SpaceAfter) > 0.01)
+        {
+            format.SpaceAfter = (float)options.SpaceAfter;
+            changed = true;
+        }
+        var desiredAlignment = options.Alignment?.Trim() switch
+        {
+            "左对齐" => Word.WdParagraphAlignment.wdAlignParagraphLeft,
+            "居中" => Word.WdParagraphAlignment.wdAlignParagraphCenter,
+            "右对齐" => Word.WdParagraphAlignment.wdAlignParagraphRight,
+            "两端对齐" => Word.WdParagraphAlignment.wdAlignParagraphJustify,
+            _ => (Word.WdParagraphAlignment?)null,
+        };
+        if (desiredAlignment is { } alignment && format.Alignment != alignment)
+        {
+            format.Alignment = alignment;
+            changed = true;
+        }
+
         return changed;
     }
 
@@ -182,5 +223,11 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
         {
             return false;
         }
+    }
+
+    private static bool InTable(Word.Range range)
+    {
+        try { return Convert.ToBoolean(range.Information[Word.WdInformation.wdWithInTable]); }
+        catch (Exception ex) when (ex is COMException or InvalidCastException or FormatException) { return true; }
     }
 }

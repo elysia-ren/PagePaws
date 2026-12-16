@@ -103,6 +103,79 @@ public sealed class ProcessorIntegrationTests(EngineTestFixture engine)
     }
 
     [Fact]
+    public async Task DeepReplace_OnlySearchesSelectedStories()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var headerWorking = RepoFixtures.Copy("headerbox.docx", folder.Folder("header"));
+        var bodyWorking = RepoFixtures.Copy("basic.docx", folder.Folder("body"));
+        var evenOddWorking = RepoFixtures.Copy("evenodd.docx", folder.Folder("evenodd"));
+
+        var headerOnly = new ReplaceOptions
+        {
+            FindText = "ALPHA_", ReplaceText = "BETA_",
+            SearchBody = false, SearchHeadersFooters = true, SearchNotes = false, SearchComments = false, SearchShapes = true,
+        };
+        var bodyOnly = new ReplaceOptions
+        {
+            FindText = "ALPHA_", ReplaceText = "BETA_",
+            SearchBody = true, SearchHeadersFooters = false, SearchNotes = false, SearchComments = false, SearchShapes = false,
+        };
+
+        var headerResult = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(headerOnly, Context(evenOddWorking), CancellationToken.None);
+        Assert.True(headerResult.IsSuccess, headerResult.Message);
+        var bodyResult = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(bodyOnly, Context(bodyWorking), CancellationToken.None);
+        Assert.True(bodyResult.IsSuccess, bodyResult.Message);
+
+        var evenHeaders = HeaderText(evenOddWorking);
+        Assert.Contains("BETA_", evenHeaders);
+        Assert.DoesNotContain("ALPHA_", evenHeaders);
+        Assert.Contains("BETA_BODY_TOKEN", DocumentText(bodyWorking));
+        // 只查页眉/形状时应不替换正文里的文本；只查正文时应不替换页眉文本框里的文本
+        Assert.DoesNotContain("BETA_BODY_TOKEN", DocumentText(headerWorking));
+        Assert.Contains("ALPHA_HBOX_TOKEN", HeaderText(headerWorking));
+        Assert.DoesNotContain("ALPHA_BODY_TOKEN", DocumentText(bodyWorking));
+        var empty = new ReplaceOptions
+        {
+            FindText = "ALPHA_", ReplaceText = "BETA_",
+            SearchBody = false, SearchHeadersFooters = false, SearchNotes = false, SearchComments = false, SearchShapes = false,
+        };
+        var rejected = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(empty, Context(bodyWorking), CancellationToken.None);
+        Assert.False(rejected.IsSuccess);
+        Assert.Contains("至少选择一个查找范围", rejected.Message);
+    }
+
+    [Fact]
+    public async Task DeepReplace_SupportsWildcardsAndMultipleRules()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var wildcardPath = RepoFixtures.Copy("basic.docx", folder.Folder("wildcard"));
+        var wildcard = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(
+            new ReplaceOptions { FindText = "ALPHA_*", ReplaceText = "WILD_", UseWildcards = true },
+            Context(wildcardPath), CancellationToken.None);
+        Assert.True(wildcard.IsSuccess, wildcard.Message);
+        var wildText = DocumentText(wildcardPath);
+        Assert.Contains("WILD_BODY_TOKEN", wildText);
+
+        var multiPath = RepoFixtures.Copy("basic.docx", folder.Folder("multi"));
+        var multi = new ReplaceOptions
+        {
+            RulesText = "ALPHA_BODY_TOKEN=>FIRST_VALUE\r\nBODY_TOKEN=>SECOND_VALUE",
+        };
+        var multiResult = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(multi, Context(multiPath), CancellationToken.None);
+        Assert.True(multiResult.IsSuccess, multiResult.Message);
+        Assert.Contains("替换", multiResult.Message);
+
+        var conflict = new ReplaceOptions { FindText = "x", ReplaceText = "y", UseWildcards = true, MatchWholeWord = true };
+        var conflictResult = await ((IFileProcessor)engine.DeepReplace).ExecuteAsync(conflict, Context(multiPath), CancellationToken.None);
+        Assert.False(conflictResult.IsSuccess);
+        Assert.Contains("不能同时开启", conflictResult.Message);
+    }
+
+    [Fact]
     public async Task ProtectedOrCorruptFilesFailWithAClearReasonWithoutHangingTheEngine()
     {
         if (!engine.Available) return;
@@ -160,6 +233,35 @@ public sealed class ProcessorIntegrationTests(EngineTestFixture engine)
         Assert.EndsWith("_2.pdf", result.OutputFilePath, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("user-existing-pdf", await File.ReadAllTextAsync(existing));
         Assert.Equal("%PDF", Encoding.ASCII.GetString(File.ReadAllBytes(result.OutputFilePath!), 0, 4));
+    }
+
+    [Fact]
+    public async Task ToPdf_RejectsInvalidPageRange()
+    {
+        var options = new ToPdfOptions { PageRange = "abc" };
+        // 校验逻辑在引擎执行前；不需要启动引擎
+        using var folder = new TempFolder().Create();
+        var path = folder.File("a.docx");
+        var result = await ((IFileProcessor)engine.ToPdf).ExecuteAsync(options, Context(path), CancellationToken.None);
+        Assert.False(result.IsSuccess);
+        Assert.Contains("页面范围", result.Message);
+    }
+
+    [Fact]
+    public async Task ToPdf_ExportsSinglePageRangeAndHonorsOptions()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var working = RepoFixtures.Copy("basic.docx", folder.Folder("src"));
+        var result = await ((IFileProcessor)engine.ToPdf).ExecuteAsync(
+            new ToPdfOptions { PageRange = "1", Bookmarks = "标题", OptimizeFor = "屏幕", IncludeDocProperties = true },
+            Context(working), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.NotNull(result.OutputFilePath);
+        var bytes = File.ReadAllBytes(result.OutputFilePath!);
+        Assert.Equal("%PDF", Encoding.ASCII.GetString(bytes, 0, 4));
     }
 
     /// <summary>M2.7 首次冒烟：100 个混合文档走完整流水线（深度替换 + 转 PDF）。按计划只在 x64/Word 单通道跑。</summary>

@@ -66,6 +66,39 @@ public sealed class M3CleanupTests(EngineTestFixture engine)
     }
 
     [Fact]
+    public async Task Cleanup_CanLimitToNonTableAndSkipHeadings()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "scope.docx");
+        EngineDocBuilder.Build(engine.Host, path, doc =>
+        {
+            doc.Content.Text = "  标题  \r正文  有  空格。\r";
+            dynamic first = doc.Paragraphs[1];
+            first.OutlineLevel = 1;                      // wdOutlineLevel1：标题段落
+            dynamic table = doc.Tables.Add(doc.Range(0, 0), 1, 1);
+            table.Cell(1, 1).Range.Text = "  表格  内容  ";
+        });
+
+        var result = await ((IFileProcessor)engine.Cleanup).ExecuteAsync(
+            new CleanupOptions
+            {
+                IncludeTables = false,
+                SkipHeadingStyles = true,
+            },
+            Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        var texts = ParagraphTexts(engine, path);
+        Assert.Contains(texts, t => t.Contains("标题"));
+        Assert.Contains(texts, t => t.Contains("正文 有 空格。"));
+        Assert.Contains(texts, t => t.Contains("表格  内容"));
+        Assert.Contains(texts, t => t.StartsWith("  标题"));
+        Assert.Contains(texts, t => t.StartsWith("  表格  内容" ) || t.Contains("  表格  内容"));
+    }
+
+    [Fact]
     public async Task Cleanup_KeepsFloatingShapesAndTheirParagraphs()
     {
         if (!engine.Available) return;

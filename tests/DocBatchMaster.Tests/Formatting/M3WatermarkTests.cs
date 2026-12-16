@@ -78,6 +78,35 @@ public sealed class M3WatermarkTests(EngineTestFixture engine)
     }
 
     [Fact]
+    public async Task Watermark_CanDeleteExistingAndRejectsInvalidScope()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = RepoFixtures.Copy("basic.docx", folder.Folder("src"));
+        var processor = (IFileProcessor)engine.Watermark;
+        var add = await processor.ExecuteAsync(new WatermarkOptions(), Context(path), CancellationToken.None);
+        Assert.True(add.IsSuccess, add.Message);
+        Assert.NotEmpty(HeaderWatermarks(engine, path));
+
+        var delete = await processor.ExecuteAsync(
+            new WatermarkOptions { DeleteExisting = true, PageScope = "全部页" }, Context(path), CancellationToken.None);
+        Assert.True(delete.IsSuccess, delete.Message);
+        Assert.Empty(HeaderWatermarks(engine, path));
+
+        var invalid = await processor.ExecuteAsync(
+            new WatermarkOptions { PageScope = "随便写" }, Context(path), CancellationToken.None);
+        Assert.False(invalid.IsSuccess);
+        Assert.Contains("页面范围", invalid.Message);
+
+        var firstPage = await processor.ExecuteAsync(
+            new WatermarkOptions { PageScope = "仅首页" }, Context(path), CancellationToken.None);
+        Assert.True(firstPage.IsSuccess, firstPage.Message);
+        // wdHeaderFooterFirstPage = 2
+        Assert.NotEmpty(HeaderWatermarks(engine, path, headerKind: 2));
+    }
+
+    [Fact]
     public async Task Watermark_SupportsImageWatermarkAndReplacesTextWatermark()
     {
         if (!engine.Available) return;

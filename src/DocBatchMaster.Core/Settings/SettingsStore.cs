@@ -66,6 +66,17 @@ public sealed class SettingsStore
 
     private static AppSettings Normalize(AppSettings settings)
     {
+        if (settings.SchemaVersion <= 0)
+        {
+            // 旧版设置文件没有版本字段：按 v1 处理并升级到当前结构。
+            settings.SchemaVersion = 2;
+        }
+        else if (settings.SchemaVersion > 2)
+        {
+            // 更高版本写出的设置：只读取已知字段，不覆盖未知字段。
+            settings.SchemaVersion = 2;
+        }
+
         if (settings.Engine is not ("Auto" or "MicrosoftWord" or "Wps")) settings.Engine = "Auto";
         settings.OutputDirectory ??= string.Empty;
         if (!double.IsFinite(settings.WindowWidth) || settings.WindowWidth < 600)

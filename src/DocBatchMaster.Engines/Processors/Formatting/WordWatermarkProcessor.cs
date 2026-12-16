@@ -22,6 +22,18 @@ public sealed class WatermarkOptions
 
     /// <summary>图片水印宽度占页宽的百分比。</summary>
     public double ImageWidthPercent { get; set; } = 50;
+
+    /// <summary>水印范围：全部页/仅首页/仅奇偶页/仅指定节（1 起）。默认全部页（含奇偶页与首页，保持旧行为）。</summary>
+    public string PageScope { get; set; } = "全部页";
+
+    /// <summary>仅应用于指定节（当 PageScope 为“仅指定节”时使用，1 起）。</summary>
+    public int SectionIndex { get; set; } = 1;
+
+    /// <summary>删除文档中已有水印而不添加新水印。</summary>
+    public bool DeleteExisting { get; set; }
+
+    /// <summary>水印透明度（0–100，100 为完全不透明）。</summary>
+    public double TransparencyPercent { get; set; } = 100;
 }
 
 /// <summary>
@@ -45,19 +57,25 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
     protected override Task<ProcessResult> ExecuteAsync(WatermarkOptions options, FileContext context, CancellationToken token)
     {
         string? imagePath = null;
-        if (!string.IsNullOrWhiteSpace(options.ImagePath))
+        if (!options.DeleteExisting && !string.IsNullOrWhiteSpace(options.ImagePath))
         {
             imagePath = Path.GetFullPath(options.ImagePath.Trim());
             if (!File.Exists(imagePath))
                 return Task.FromResult(ProcessResult.Fail($"水印图片不存在：{imagePath}"));
         }
-        else if (string.IsNullOrWhiteSpace(options.Text))
+        else if (!options.DeleteExisting && string.IsNullOrWhiteSpace(options.Text))
         {
             return Task.FromResult(ProcessResult.Fail("水印文字不能为空，或者指定水印图片"));
         }
 
-        if (options.FontSize <= 0) return Task.FromResult(ProcessResult.Fail("水印字号必须大于 0"));
-        if (options.ImageWidthPercent is <= 0 or > 200) return Task.FromResult(ProcessResult.Fail("图片水印宽度百分比应在 1–200 之间"));
+        if (!options.DeleteExisting && options.FontSize <= 0) return Task.FromResult(ProcessResult.Fail("水印字号必须大于 0"));
+        if (!options.DeleteExisting && options.ImageWidthPercent is <= 0 or > 200) return Task.FromResult(ProcessResult.Fail("图片水印宽度百分比应在 1–200 之间"));
+        if (options.TransparencyPercent is < 0 or > 100) return Task.FromResult(ProcessResult.Fail("水印透明度应在 0–100 之间"));
+        var scope = options.PageScope?.Trim() ?? "全部页";
+        if (scope is not ("全部页" or "仅首页" or "仅奇偶页" or "仅指定节" or ""))
+            return Task.FromResult(ProcessResult.Fail("水印页面范围应为“全部页”“仅首页”“仅奇偶页”或“仅指定节”"));
+        if (scope == "仅指定节" && options.SectionIndex < 1)
+            return Task.FromResult(ProcessResult.Fail("水印指定节序号必须大于等于 1"));
 
         return WordFormattingRunner.RunAsync(host, context, token,
             (_, doc, rcws, t) => Process(options, imagePath, doc, rcws, context, t));
@@ -70,15 +88,17 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
         var sections = rcws.Use(doc.Sections);
         var added = 0;
         var removed = 0;
+        var scope = options.PageScope?.Trim() ?? "全部页";
 
         for (var s = 1; s <= sections.Count; s++)
         {
             token.ThrowIfCancellationRequested();
+            if (scope == "仅指定节" && s != options.SectionIndex) continue;
             Word.Section section;
             try { section = rcws.Use(sections[s]); }
             catch (COMException) { continue; }
 
-            var kinds = GetHeaderKinds(rcws, section);
+            var kinds = GetHeaderKinds(rcws, section, scope);
             foreach (var kind in kinds)
             {
                 token.ThrowIfCancellationRequested();
@@ -86,8 +106,11 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
                 {
                     var header = rcws.Use(section.Headers[kind]);
                     removed += RemoveExistingWatermarks(rcws, header);
-                    AddWatermark(rcws, header, section, options, imagePath);
-                    added++;
+                    if (!options.DeleteExisting)
+                    {
+                        AddWatermark(rcws, header, section, options, imagePath);
+                        added++;
+                    }
                 }
                 catch (COMException)
                 {
@@ -96,6 +119,12 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
             }
         }
 
+        if (options.DeleteExisting)
+        {
+            if (removed == 0)
+                return ProcessResult.Ok("未找到已有的水印，文件未改动", context.WorkingPath);
+            return WordFormattingRunner.Finish(doc, true, $"已删除 {removed} 个旧水印", string.Empty, context, trackRevisions);
+        }
         if (added == 0)
         {
             return WordFormattingRunner.Finish(
@@ -107,9 +136,25 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
         return WordFormattingRunner.Finish(doc, true, message, string.Empty, context, trackRevisions);
     }
 
-    private static List<Word.WdHeaderFooterIndex> GetHeaderKinds(ComScope rcws, Word.Section section)
+    private static List<Word.WdHeaderFooterIndex> GetHeaderKinds(ComScope rcws, Word.Section section, string scope)
     {
         var kinds = new List<Word.WdHeaderFooterIndex> { Word.WdHeaderFooterIndex.wdHeaderFooterPrimary };
+        if (scope == "仅首页")
+        {
+            // 首页页眉需要 DifferentFirstPageHeaderFooter；仅首页水印时临时开启
+            try { rcws.Use(section.PageSetup).DifferentFirstPageHeaderFooter = -1; }
+            catch (COMException) { }
+            return new List<Word.WdHeaderFooterIndex> { Word.WdHeaderFooterIndex.wdHeaderFooterFirstPage };
+        }
+        if (scope == "仅奇偶页")
+        {
+            try { rcws.Use(section.PageSetup).OddAndEvenPagesHeaderFooter = -1; }
+            catch (COMException) { }
+            return new List<Word.WdHeaderFooterIndex>
+            {
+                Word.WdHeaderFooterIndex.wdHeaderFooterEvenPages,
+            };
+        }
         try
         {
             var setup = rcws.Use(section.PageSetup);
@@ -195,6 +240,12 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
         shape.RelativeHorizontalPosition = Word.WdRelativeHorizontalPosition.wdRelativeHorizontalPositionPage;
         shape.RelativeVerticalPosition = Word.WdRelativeVerticalPosition.wdRelativeVerticalPositionPage;
         shape.Rotation = (float)options.Rotation;
+        try
+        {
+            var fill = rcws.Use(shape.Fill);
+            fill.Transparency = (float)(100 - options.TransparencyPercent);
+        }
+        catch (COMException) { /* 部分引擎不支持填充透明度 */ }
         shape.Left = (pageWidth - shape.Width) / 2;
         shape.Top = (pageHeight - shape.Height) / 2;
     }

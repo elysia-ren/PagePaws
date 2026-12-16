@@ -15,6 +15,13 @@ public sealed class CleanMetadataOptions
 
     /// <summary>删除自定义文档属性（custom.xml）。</summary>
     public bool RemoveCustomProperties { get; set; } = true;
+
+    /// <summary>同时清理正文主部件中的批注引用/批注部件（默认否）。</summary>
+    public bool RemoveComments { get; set; }
+
+    /// <summary>同时删除文档中的修订记录（接受/拒绝后清除，默认否）。</summary>
+    public bool RemoveRevisions { get; set; }
+
 }
 
 /// <summary>清理 .docx 的隐私元数据（核心属性、扩展属性、自定义属性）。</summary>
@@ -35,13 +42,15 @@ public sealed class OpenXmlCleanMetadataProcessor : FileProcessorBase<CleanMetad
 
     protected override Task<ProcessResult> ExecuteAsync(CleanMetadataOptions options, FileContext context, CancellationToken token)
     {
-        if (!options.ClearCoreProperties && !options.ClearAppProperties && !options.RemoveCustomProperties)
+        if (!options.ClearCoreProperties && !options.ClearAppProperties && !options.RemoveCustomProperties
+            && !options.RemoveComments && !options.RemoveRevisions)
             return Task.FromResult(ProcessResult.Fail("至少勾选一项需要清理的内容"));
 
         var validationScope = OpenXmlValidationScope.None;
         if (options.ClearCoreProperties) validationScope |= OpenXmlValidationScope.CoreProperties;
         if (options.ClearAppProperties) validationScope |= OpenXmlValidationScope.ExtendedProperties;
         if (options.RemoveCustomProperties) validationScope |= OpenXmlValidationScope.CustomProperties;
+        if (options.RemoveComments || options.RemoveRevisions) validationScope |= OpenXmlValidationScope.MainDocument;
 
         return Task.FromResult(OpenXmlSupport.Edit(context.WorkingPath, document =>
         {
@@ -62,6 +71,12 @@ public sealed class OpenXmlCleanMetadataProcessor : FileProcessorBase<CleanMetad
                     changed++;
                 }
             }
+
+            if (options.RemoveComments)
+                changed += RemoveCommentsPart(document);
+
+            if (options.RemoveRevisions)
+                changed += RemoveRevisionElements(document);
 
             return changed == 0
                 ? (ProcessResult.Ok("未发现可清理的隐私元数据，文件未改动", context.WorkingPath), false)
@@ -123,5 +138,65 @@ public sealed class OpenXmlCleanMetadataProcessor : FileProcessorBase<CleanMetad
             changed++;
         }
         return changed;
+    }
+
+    private static int RemoveCommentsPart(WordprocessingDocument document)
+    {
+        var removed = 0;
+        var main = document.MainDocumentPart;
+        if (main?.Document?.Body is { } body)
+        {
+            // 删除批注部件前先清掉正文里的批注引用/标记，否则会留下悬空引用
+            var references = body.Descendants()
+                .Where(e => e is DocumentFormat.OpenXml.Wordprocessing.CommentReference
+                    or DocumentFormat.OpenXml.Wordprocessing.CommentRangeStart
+                    or DocumentFormat.OpenXml.Wordprocessing.CommentRangeEnd)
+                .ToList();
+            foreach (var reference in references) reference.Remove();
+        }
+        foreach (var part in main?.Parts.Where(p => p.OpenXmlPart is WordprocessingCommentsPart).Select(p => p.OpenXmlPart).ToList()
+                                   ?? new List<OpenXmlPart>())
+        {
+            main!.DeletePart(part);
+            removed++;
+        }
+        return removed;
+    }
+
+    private static int RemoveRevisionElements(WordprocessingDocument document)
+    {
+        var body = document.MainDocumentPart?.Document?.Body;
+        if (body is null) return 0;
+        var revisionElements = body.Descendants()
+            .Where(e => e is DocumentFormat.OpenXml.Wordprocessing.ParagraphPropertiesChange
+                or DocumentFormat.OpenXml.Wordprocessing.RunPropertiesChange
+                or DocumentFormat.OpenXml.Wordprocessing.InsertedRun
+                or DocumentFormat.OpenXml.Wordprocessing.DeletedRun
+                or DocumentFormat.OpenXml.Wordprocessing.MoveFromRun
+                or DocumentFormat.OpenXml.Wordprocessing.MoveToRun
+                or DocumentFormat.OpenXml.Wordprocessing.Inserted
+                or DocumentFormat.OpenXml.Wordprocessing.Deleted
+                or DocumentFormat.OpenXml.Wordprocessing.MoveFrom
+                or DocumentFormat.OpenXml.Wordprocessing.MoveTo)
+            .ToList();
+        var removed = 0;
+        foreach (var element in revisionElements)
+        {
+            try
+            {
+                if (element is DocumentFormat.OpenXml.Wordprocessing.InsertedRun inserted)
+                {
+                    foreach (var child in inserted.ChildElements.ToList()) inserted.InsertBeforeSelf(child.CloneNode(true));
+                }
+                else if (element is DocumentFormat.OpenXml.Wordprocessing.MoveToRun movedTo)
+                {
+                    foreach (var child in movedTo.ChildElements.ToList()) movedTo.InsertBeforeSelf(child.CloneNode(true));
+                }
+                element.Remove();
+                removed++;
+            }
+            catch (InvalidOperationException) { }
+        }
+        return removed;
     }
 }

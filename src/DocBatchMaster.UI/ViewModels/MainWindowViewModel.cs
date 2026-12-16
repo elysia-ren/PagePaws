@@ -598,6 +598,47 @@ public partial class MainWindowViewModel : ObservableObject
         window.ShowDialog();
     }
 
+    [RelayCommand]
+    private void ExportDiagnostics()
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "导出本地诊断信息",
+                Filter = "文本文件 (*.txt)|*.txt",
+                FileName = $"PagePaws-诊断信息_{DateTime.Now:yyyyMMdd_HHmmss}.txt",
+            };
+            if (dialog.ShowDialog() != true) return;
+            var directory = Path.GetDirectoryName(dialog.FileName);
+            if (string.IsNullOrEmpty(directory)) return;
+            var probe = EngineProbe.Detect();
+            var reportDirectory = Path.Combine(Path.GetTempPath(), "PagePaws-Diag-" + Guid.NewGuid().ToString("N"));
+            var report = DiagnosticReportWriter.Write(
+                reportDirectory,
+                typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
+                EngineInfoText,
+                $"64位视图：{EngineProbeResult.NameOf(probe.Server64)}；32位视图：{EngineProbeResult.NameOf(probe.Server32)}",
+                new AppSettings
+                {
+                    Engine = EnginePreference,
+                    OutputDirectory = OutputDirectory,
+                    WindowWidth = WindowWidth,
+                    WindowHeight = WindowHeight,
+                    WindowMaximized = WindowMaximized,
+                },
+                LogDirectory,
+                DateTime.Now);
+            File.Copy(report, dialog.FileName, overwrite: true);
+            Directory.Delete(reportDirectory, recursive: true);
+            StatusText = $"诊断信息已导出：{dialog.FileName}";
+        }
+        catch (Exception ex)
+        {
+            StatusText = $"导出诊断信息失败：{ex.Message}";
+        }
+    }
+
     private string BuildAboutText()
     {
         var version = typeof(App).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";

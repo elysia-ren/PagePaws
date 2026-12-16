@@ -179,4 +179,24 @@ public sealed class M3ImageWidthTests(EngineTestFixture engine)
         Assert.False(result.IsSuccess);
         Assert.Contains("必须大于 0", result.Message);
     }
+
+    [Fact]
+    public async Task ImageWidth_RespectsIgnoreThresholdAndFloatingSwitch()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = BuildSample(engine, folder);
+
+        var result = await ((IFileProcessor)engine.ImageWidth).ExecuteAsync(
+            new ImageWidthOptions { WidthCm = 10, IgnoreSmallerThanPoints = 100, IncludeFloatingImages = false },
+            Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        var images = ReadImages(engine, path);
+        var expectedWidth = 10 * 72f / 2.54f;
+        // BuildSample：300pt 大图 → 调整到 10cm；50pt 小图小于 100pt 阈值 → 被忽略不处理
+        Assert.InRange(images[0].Width, expectedWidth - 1.5f, expectedWidth + 1.5f);
+        Assert.InRange(images[1].Width, 48.5f, 51.5f);
+    }
 }

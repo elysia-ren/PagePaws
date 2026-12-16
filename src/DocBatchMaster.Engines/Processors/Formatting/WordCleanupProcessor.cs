@@ -12,6 +12,15 @@ public sealed class CleanupOptions
     public bool TrimEdgeSpaces { get; set; } = true;
 
     public bool CollapseRepeatedSpaces { get; set; } = true;
+
+    /// <summary>是否包含表格单元格内的段落（默认包含，保持旧版行为）。</summary>
+    public bool IncludeTables { get; set; } = true;
+
+    /// <summary>是否按指定段落样式过滤（空为不限）。</summary>
+    public string OnlyStyleName { get; set; } = string.Empty;
+
+    /// <summary>勾选后不处理标题段落（大纲级别 1–9）。</summary>
+    public bool SkipHeadingStyles { get; set; }
 }
 
 /// <summary>
@@ -50,7 +59,7 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
             spaceEdits = CleanSpaces(doc, rcws, options, token);
 
         if (options.RemoveEmptyParagraphs)
-            removedEmpty = RemoveEmptyParagraphs(doc, rcws, token);
+            removedEmpty = RemoveEmptyParagraphs(doc, rcws, options, token);
 
         var changed = spaceEdits > 0 || removedEmpty > 0;
         var message = $"已清理：删除空段落 {removedEmpty} 个，处理空白 {spaceEdits} 处";
@@ -61,6 +70,7 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
     private static int CleanSpaces(Word.Document doc, ComScope rcws, CleanupOptions options, CancellationToken token)
     {
         var edits = new List<(int Start, int End)>();
+        var styleName = options.OnlyStyleName?.Trim();
         var paragraphs = rcws.Use(doc.Paragraphs);
         var count = paragraphs.Count;
 
@@ -79,6 +89,7 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
             try { text = range.Text ?? string.Empty; }
             catch (COMException) { continue; }
 
+            if (!MatchesFilter(paragraph, range, rcws, options, styleName)) continue;
             if (!IsSafeForSpaceEdit(range, rcws)) continue;
             var contentEnd = ContentEnd(text);
             if (contentEnd <= 0) continue;
@@ -117,9 +128,10 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
         return ApplyDeletions(doc, rcws, edits, token);
     }
 
-    private static int RemoveEmptyParagraphs(Word.Document doc, ComScope rcws, CancellationToken token)
+    private static int RemoveEmptyParagraphs(Word.Document doc, ComScope rcws, CleanupOptions options, CancellationToken token)
     {
         var removed = 0;
+        var styleName = options.OnlyStyleName?.Trim();
         var paragraphs = rcws.Use(doc.Paragraphs);
         for (var i = paragraphs.Count; i >= 1; i--)
         {
@@ -135,6 +147,7 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
             try { range = rcws.Use(paragraph.Range); }
             catch (COMException) { continue; }
 
+            if (!MatchesFilter(paragraph, range, rcws, options, styleName)) continue;
             if (!IsSafeToDeleteEmpty(range, rcws)) continue;
             try
             {
@@ -160,6 +173,38 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
             catch (COMException) { /* 个别段落删不掉就留着 */ }
         }
         return removed;
+    }
+
+    private static bool MatchesFilter(
+        Word.Paragraph paragraph, Word.Range range, ComScope rcws, CleanupOptions options, string? styleName)
+    {
+        if (!options.IncludeTables && InTable(range)) return false;
+        if (options.SkipHeadingStyles && IsHeading(paragraph, rcws)) return false;
+        if (!string.IsNullOrEmpty(styleName))
+        {
+            string? current = null;
+            try { current = paragraph.get_Style() as string; }
+            catch (COMException) { /* 读不到样式就按不匹配处理 */ }
+            if (current is null)
+            {
+                try { current = rcws.Use((Word.Style)paragraph.get_Style()).NameLocal; }
+                catch (COMException) { return false; }
+            }
+            if (!string.Equals(current, styleName, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+        return true;
+    }
+
+    private static bool IsHeading(Word.Paragraph paragraph, ComScope rcws)
+    {
+        try
+        {
+            return (int)paragraph.OutlineLevel < (int)Word.WdOutlineLevel.wdOutlineLevelBodyText;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
     }
 
     private static int ApplyDeletions(Word.Document doc, ComScope rcws, List<(int Start, int End)> edits, CancellationToken token)

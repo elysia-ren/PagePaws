@@ -9,6 +9,27 @@ public sealed class TableStyleOptions
 {
     /// <summary>表格样式名（中文版可用"网格型"，英文版可用"Table Grid"，代码里会互相映射）。</summary>
     public string TableStyle { get; set; } = "网格型";
+
+    /// <summary>是否处理嵌套表格（默认否，只处理顶层表格以保持旧行为）。</summary>
+    public bool IncludeNestedTables { get; set; }
+
+    /// <summary>是否启用首行强调。</summary>
+    public bool? ApplyHeadingRows { get; set; }
+
+    /// <summary>是否启用末行强调。</summary>
+    public bool? ApplyLastRow { get; set; }
+
+    /// <summary>是否启用首列强调。</summary>
+    public bool? ApplyFirstColumn { get; set; }
+
+    /// <summary>是否启用末列强调。</summary>
+    public bool? ApplyLastColumn { get; set; }
+
+    /// <summary>是否启用行条纹。</summary>
+    public bool? ApplyRowBands { get; set; }
+
+    /// <summary>自动调整方式：不修改 / 按内容 / 按窗口。</summary>
+    public string AutoFit { get; set; } = "不修改";
 }
 
 /// <summary>把文档里所有表格统一为指定样式（Table.Style；Word/WPS 都没有 StyleName 属性）。</summary>
@@ -28,6 +49,8 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
     {
         if (string.IsNullOrWhiteSpace(options.TableStyle))
             return Task.FromResult(ProcessResult.Fail("表格样式名不能为空"));
+        if (options.AutoFit is not ("不修改" or "按内容" or "按窗口" or ""))
+            return Task.FromResult(ProcessResult.Fail("表格自动调整方式应为“不修改”“按内容”或“按窗口”"));
 
         return WordFormattingRunner.RunAsync(host, context, token,
             (_, doc, rcws, t) => Process(options, doc, rcws, context, t));
@@ -54,6 +77,7 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
 
         var changed = 0;
         var failed = 0;
+        var matched = 0;
         for (var i = 1; i <= tables.Count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -62,13 +86,19 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
             catch (COMException) { continue; }
 
             var current = ReadStyleName(rcws, table);
-            if (string.Equals(current, styleName, StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.Equals(current, styleName, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyExtras(rcws, table, options, ref changed);
+                matched++;
+                continue;
+            }
 
             try
             {
                 object styleValue = styleName;
                 table.set_Style(ref styleValue);
                 changed++;
+                matched++;
             }
             catch (COMException)
             {
@@ -79,12 +109,14 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
                     object styleObject = style;
                     table.set_Style(ref styleObject);
                     changed++;
+                    matched++;
                 }
                 catch (COMException)
                 {
                     failed++;
                 }
             }
+            if (matched > 0) ApplyExtras(rcws, table, options, ref changed);
         }
 
         if (changed == 0 && failed > 0)
@@ -93,10 +125,104 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
                 $"无法把表格样式设为「{requestedStyle}」，请换一个本机 Word / WPS 支持的表格样式名");
         }
 
-        var message = $"已统一 {changed} 个表格的样式为「{styleName}」"
+        if (options.IncludeNestedTables)
+        {
+            // 顶层表格集合之外，再遍历每个表格的嵌套表格
+            for (var i = 1; i <= tables.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                Word.Table outer;
+                try { outer = rcws.Use(tables[i]); }
+                catch (COMException) { continue; }
+                ApplyNested(rcws, outer, options, styleName, ref changed, ref failed, token);
+            }
+        }
+
+        var tableCount = matched > 0 ? matched : 0;
+        var message = (tableCount > 0
+                ? $"已统一 {tableCount} 个表格的样式为「{styleName}」"
+                : changed > 0
+                    ? $"已更新 {changed} 项表格格式（样式「{styleName}」）"
+                    : $"表格样式已符合要求（{styleName}），文件未改动")
             + (failed > 0 ? $"（{failed} 个表格设置失败）" : string.Empty);
         return WordFormattingRunner.Finish(
             doc, changed > 0, message, $"表格样式已符合要求（{styleName}），文件未改动", context, trackRevisions);
+    }
+
+    private static void ApplyNested(
+        ComScope rcws, Word.Table parent, TableStyleOptions options, string styleName,
+        ref int changed, ref int failed, CancellationToken token)
+    {
+        int count;
+        try { count = parent.Tables.Count; }
+        catch (COMException) { return; }
+        for (var j = 1; j <= count; j++)
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var nested = rcws.Use(parent.Tables[j]);
+                if (!string.Equals(ReadStyleName(rcws, nested), styleName, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        object styleValue = styleName;
+                        nested.set_Style(ref styleValue);
+                        changed++;
+                    }
+                    catch (COMException) { failed++; }
+                }
+                ApplyExtras(rcws, nested, options, ref changed);
+            }
+            catch (COMException) { failed++; }
+        }
+    }
+
+    private static void ApplyExtras(ComScope rcws, Word.Table table, TableStyleOptions options, ref int changed)
+    {
+        try
+        {
+            if (options.ApplyHeadingRows is { } heading && table.ApplyStyleHeadingRows != heading)
+            {
+                table.ApplyStyleHeadingRows = heading;
+                changed++;
+            }
+            if (options.ApplyLastRow is { } lastRow && table.ApplyStyleLastRow != lastRow)
+            {
+                table.ApplyStyleLastRow = lastRow;
+                changed++;
+            }
+            if (options.ApplyFirstColumn is { } firstColumn && table.ApplyStyleFirstColumn != firstColumn)
+            {
+                table.ApplyStyleFirstColumn = firstColumn;
+                changed++;
+            }
+            if (options.ApplyLastColumn is { } lastColumn && table.ApplyStyleLastColumn != lastColumn)
+            {
+                table.ApplyStyleLastColumn = lastColumn;
+                changed++;
+            }
+            if (options.ApplyRowBands is { } rowBands && table.ApplyStyleRowBands != rowBands)
+            {
+                table.ApplyStyleRowBands = rowBands;
+                changed++;
+            }
+            switch (options.AutoFit?.Trim())
+            {
+                case "按内容":
+                    table.AutoFitBehavior(Word.WdAutoFitBehavior.wdAutoFitContent);
+                    changed++;
+                    break;
+                case "按窗口":
+                    table.AutoFitBehavior(Word.WdAutoFitBehavior.wdAutoFitWindow);
+                    changed++;
+                    break;
+            }
+        }
+        catch (COMException)
+        {
+            // 个别表格不支持这些附加属性时不影响主样式设置
+        }
     }
 
     /// <summary>

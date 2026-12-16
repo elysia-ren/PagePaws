@@ -7,7 +7,23 @@ using DocBatchMaster.Engines.Com;
 namespace DocBatchMaster.Engines.Processors.DocEngine;
 
 /// <summary>批量转 PDF 的参数。没有可选项，但仍是独立类型，界面按类型给它一个空模板。</summary>
-public sealed class ToPdfOptions;
+public sealed class ToPdfOptions
+{
+    /// <summary>导出页面范围：0=全部，1=起始页到结束页（1 起）。</summary>
+    public string PageRange { get; set; } = "全部";
+
+    /// <summary>导出时是否包含批注/修订标记（默认否，保持旧版打印版行为）。</summary>
+    public bool IncludeMarkup { get; set; }
+
+    /// <summary>是否包含文档属性（标题/作者等元数据）。</summary>
+    public bool IncludeDocProperties { get; set; }
+
+    /// <summary>PDF 书签：无/标题/Word 书签。</summary>
+    public string Bookmarks { get; set; } = "无";
+
+    /// <summary>优化目标：打印/屏幕。</summary>
+    public string OptimizeFor { get; set; } = "打印";
+}
 
 /// <summary>把 Word 文档导出为 PDF（只输出正文内容，不含批注和修订标记）。</summary>
 public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToPdfOptions>
@@ -27,13 +43,39 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
 
     protected override Task<ProcessResult> ExecuteAsync(ToPdfOptions options, FileContext context, CancellationToken token)
     {
+        if (!TryParseRange(options.PageRange, out var fromPage, out var toPage, out var rangeError))
+            return Task.FromResult(ProcessResult.Fail(rangeError));
         if (EngineFilePreflight.Check(context.WorkingPath) is { } problem)
             return Task.FromResult(problem);
 
-        return host.RunAsync((handle, _) => Export(handle, context), token);
+        return host.RunAsync((handle, _) => Export(handle, options, fromPage, toPage, context), token);
     }
 
-    private static ProcessResult Export(EngineHandle handle, FileContext context)
+    private static bool TryParseRange(string? text, out int from, out int to, out string error)
+    {
+        from = 0;
+        to = 0;
+        error = string.Empty;
+        if (string.IsNullOrWhiteSpace(text) || text.Trim() is "全部" or "所有" or "all")
+            return true;
+        var parts = text.Trim().Replace('～', '-').Replace('—', '-').Split('-', 2, StringSplitOptions.TrimEntries);
+        if (parts.Length == 1 && int.TryParse(parts[0], out var single) && single > 0)
+        {
+            from = to = single;
+            return true;
+        }
+        if (parts.Length == 2 && int.TryParse(parts[0], out var start) && int.TryParse(parts[1], out var end)
+            && start > 0 && end >= start)
+        {
+            from = start;
+            to = end;
+            return true;
+        }
+        error = "PDF 页面范围格式应为“全部”、单页如“3”，或区间如“2-5”";
+        return false;
+    }
+
+    private static ProcessResult Export(EngineHandle handle, ToPdfOptions options, int fromPage, int toPage, FileContext context)
     {
         var pdfPath = PathNormalizer.UniquePath(Path.ChangeExtension(context.WorkingPath, ".pdf"));
         var rcws = new ComScope();
@@ -51,16 +93,32 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
                 NoEncodingDialog: true));
             try
             {
+                var exportRange = fromPage > 0
+                    ? Word.WdExportRange.wdExportFromTo
+                    : Word.WdExportRange.wdExportAllDocument;
+                var bookmarks = options.Bookmarks?.Trim() switch
+                {
+                    "标题" or "Heading" or "headings" => Word.WdExportCreateBookmarks.wdExportCreateHeadingBookmarks,
+                    "Word书签" or "Word 书签" or "Word" or "word" => Word.WdExportCreateBookmarks.wdExportCreateWordBookmarks,
+                    _ => Word.WdExportCreateBookmarks.wdExportCreateNoBookmarks,
+                };
+                var optimize = options.OptimizeFor?.Trim() switch
+                {
+                    "屏幕" or "Screen" or "screen" => Word.WdExportOptimizeFor.wdExportOptimizeForOnScreen,
+                    _ => Word.WdExportOptimizeFor.wdExportOptimizeForPrint,
+                };
                 doc.ExportAsFixedFormat(
                     OutputFileName: pdfPath,
                     ExportFormat: Word.WdExportFormat.wdExportFormatPDF,
                     OpenAfterExport: false,
-                    OptimizeFor: Word.WdExportOptimizeFor.wdExportOptimizeForPrint,
-                    Range: Word.WdExportRange.wdExportAllDocument,
-                    Item: Word.WdExportItem.wdExportDocumentContent,
-                    IncludeDocProps: false,
+                    OptimizeFor: optimize,
+                    Range: exportRange,
+                    From: fromPage,
+                    To: toPage,
+                    Item: options.IncludeMarkup ? Word.WdExportItem.wdExportDocumentWithMarkup : Word.WdExportItem.wdExportDocumentContent,
+                    IncludeDocProps: options.IncludeDocProperties,
                     KeepIRM: true,
-                    CreateBookmarks: Word.WdExportCreateBookmarks.wdExportCreateNoBookmarks,
+                    CreateBookmarks: bookmarks,
                     DocStructureTags: true,
                     BitmapMissingFonts: true,
                     UseISO19005_1: false);

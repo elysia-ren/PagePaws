@@ -302,4 +302,76 @@ public sealed class OpenXmlExtractAndMetadataTests
         using var reader = new StreamReader(rels!.Open());
         Assert.DoesNotContain("custom-properties", reader.ReadToEnd(), StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public async Task CleanMetadata_CanRemoveCommentsAndRevisions()
+    {
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "comments.docx");
+        OpenXmlTestDocs.Create(path, d =>
+        {
+            OpenXmlTestDocs.AddParagraph(d, "保留文本");
+            var main = d.MainDocumentPart!;
+            var commentsPart = main.AddNewPart<WordprocessingCommentsPart>();
+            commentsPart.Comments = new DocumentFormat.OpenXml.Wordprocessing.Comments(
+                new DocumentFormat.OpenXml.Wordprocessing.Comment(
+                    new DocumentFormat.OpenXml.Wordprocessing.Paragraph(
+                        new DocumentFormat.OpenXml.Wordprocessing.Run(
+                            new DocumentFormat.OpenXml.Wordprocessing.Text("批注内容"))))
+                { Id = "0", Author = "Reviewer" });
+            commentsPart.Comments.Save();
+            var paragraph = main.Document!.Body!.Elements<DocumentFormat.OpenXml.Wordprocessing.Paragraph>().First();
+            var run = paragraph.Elements<DocumentFormat.OpenXml.Wordprocessing.Run>().First();
+            run.AppendChild(new DocumentFormat.OpenXml.Wordprocessing.CommentReference { Id = "0" });
+            main.Document!.Body!.Append(new DocumentFormat.OpenXml.Wordprocessing.Paragraph(
+                new DocumentFormat.OpenXml.Wordprocessing.InsertedRun(
+                    new DocumentFormat.OpenXml.Wordprocessing.Run(
+                        new DocumentFormat.OpenXml.Wordprocessing.Text("新增修订文本")))
+                { Author = "Reviewer", Date = new DateTime(2024, 1, 1), Id = "1" }));
+        });
+
+        var result = await ((IFileProcessor)CleanProcessor).ExecuteAsync(
+            new CleanMetadataOptions
+            {
+                ClearCoreProperties = false,
+                ClearAppProperties = false,
+                RemoveCustomProperties = false,
+                RemoveComments = true,
+                RemoveRevisions = true,
+            },
+            Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        using var document = WordprocessingDocument.Open(path, false);
+        Assert.Null(document.MainDocumentPart!.WordprocessingCommentsPart);
+        var bodyXml = document.MainDocumentPart.Document!.Body!.OuterXml;
+        Assert.DoesNotContain("InsertedRun", bodyXml);
+        Assert.Contains("新增修订文本", bodyXml);
+        Assert.Contains("保留文本", bodyXml);
+    }
+
+    [Fact]
+    public async Task ExtractImages_ContentTypeAndMinSizeFiltersWork()
+    {
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "images.docx");
+        OpenXmlTestDocs.Create(path, d =>
+        {
+            OpenXmlTestDocs.AddParagraph(d, "正文");
+            var main = d.MainDocumentPart!;
+            var png = main.AddImagePart(ImagePartType.Png);
+            using (var stream = png.GetStream(FileMode.Create, FileAccess.Write)) stream.Write(PngBytes);
+            var jpeg = main.AddImagePart(ImagePartType.Jpeg);
+            using (var stream = jpeg.GetStream(FileMode.Create, FileAccess.Write)) stream.Write(JpegBytes);
+        });
+
+        var result = await ((IFileProcessor)ExtractProcessor).ExecuteAsync(
+            new ExtractImagesOptions { ContentTypeFilter = "image/png", MinSizeBytes = 10 },
+            Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Contains("已提取 1 张图片", result.Message);
+        var files = Directory.GetFiles(Path.Combine(folder.FullPath, "images_图片"));
+        Assert.Single(files, f => !f.EndsWith(".csv", StringComparison.OrdinalIgnoreCase));
+    }
 }

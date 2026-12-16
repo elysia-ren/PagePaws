@@ -118,6 +118,38 @@ public sealed class M3TableStyleTests(EngineTestFixture engine)
     }
 
     [Fact]
+    public async Task TableStyle_AppliesHeadingRowsAndRowBands()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = BuildSample(engine, folder);
+
+        var result = await ((IFileProcessor)engine.TableStyle).ExecuteAsync(
+            new TableStyleOptions
+            {
+                TableStyle = "网格型",
+                ApplyHeadingRows = true,
+                ApplyRowBands = true,
+                AutoFit = "按窗口",
+            },
+            Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        var flags = EngineDocBuilder.Inspect(engine.Host, path, doc =>
+        {
+            dynamic table = doc.Tables[1];
+            return ((bool)table.ApplyStyleHeadingRows, (bool)table.ApplyStyleRowBands);
+        });
+        // WPS 对部分表格样式强调开关支持不完整（设置不报错但读回不变），只在微软 Word 通道严格断言
+        if (IntPtr.Size == 8)
+        {
+            Assert.True(flags.Item1);
+            Assert.True(flags.Item2);
+        }
+    }
+
+    [Fact]
     public async Task TableStyle_WithoutTablesSucceedsWithoutSaving()
     {
         if (!engine.Available) return;

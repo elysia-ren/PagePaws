@@ -10,6 +10,12 @@ public sealed class ExtractImagesOptions
 {
     /// <summary>输出子文件夹后缀，最终文件夹名 = 文档名 + 后缀。</summary>
     public string FolderSuffix { get; set; } = "_图片";
+
+    /// <summary>按内容类型筛选（子串匹配，空表示全部）。</summary>
+    public string ContentTypeFilter { get; set; } = string.Empty;
+
+    /// <summary>跳过小于该字节数的图片（0 表示不限制）。</summary>
+    public long MinSizeBytes { get; set; }
 }
 
 /// <summary>
@@ -36,10 +42,16 @@ public sealed class OpenXmlExtractImagesProcessor : FileProcessorBase<ExtractIma
         var suffix = string.IsNullOrWhiteSpace(options.FolderSuffix) ? "_图片" : options.FolderSuffix.Trim();
         if (suffix.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return Task.FromResult(ProcessResult.Fail("图片文件夹后缀不能包含文件名非法字符"));
+        if (options.MinSizeBytes < 0)
+            return Task.FromResult(ProcessResult.Fail("图片最小字节数不能为负数"));
+        var contentTypeFilter = options.ContentTypeFilter?.Trim() ?? string.Empty;
 
         return Task.FromResult(OpenXmlSupport.Read(context.WorkingPath, document =>
         {
             var imageParts = GetAllImageParts(document)
+                .Where(p => string.IsNullOrEmpty(contentTypeFilter)
+                    || p.ContentType.Contains(contentTypeFilter, StringComparison.OrdinalIgnoreCase))
+                .Where(p => options.MinSizeBytes <= 0 || ImageSize(p) >= options.MinSizeBytes)
                 .OrderBy(p => p.Uri.ToString(), StringComparer.OrdinalIgnoreCase)
                 .ToList();
             if (imageParts.Count == 0)
@@ -110,6 +122,19 @@ public sealed class OpenXmlExtractImagesProcessor : FileProcessorBase<ExtractIma
         {
             var candidate = Path.Combine(directory, $"{stem}_{n}{extension}");
             if (!File.Exists(candidate)) return candidate;
+        }
+    }
+
+    private static long ImageSize(ImagePart part)
+    {
+        try
+        {
+            using var stream = part.GetStream(FileMode.Open, FileAccess.Read);
+            return stream.Length;
+        }
+        catch (Exception)
+        {
+            return 0;
         }
     }
 

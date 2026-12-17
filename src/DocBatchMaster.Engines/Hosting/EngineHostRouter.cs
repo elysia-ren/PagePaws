@@ -25,6 +25,23 @@ public sealed class EngineHostRouter : IDisposable
 
     public EngineSelection GetSelection() => EngineSelector.Select(_probe(), Preference);
 
+    /// <summary>当前已启动的宿主进程概况（诊断导出用）：位数、PID、是否运行中。不启动任何进程。</summary>
+    public IReadOnlyList<string> DescribeRunningHosts()
+    {
+        var lines = new List<string>();
+        lock (_gate)
+        {
+            foreach (var (bitness, client) in _clients)
+            {
+                var arch = bitness == EngineBitness.X64 ? "x64" : "x86";
+                lines.Add(client.IsRunning && client.HostProcessId is { } pid
+                    ? $"EngineHost.{arch}：运行中（PID {pid}）"
+                    : $"EngineHost.{arch}：未运行");
+            }
+        }
+        return lines;
+    }
+
     public bool TryGetUsableEngine(out EngineSelection selection, out string reason)
     {
         selection = GetSelection();

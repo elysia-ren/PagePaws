@@ -219,4 +219,42 @@ public sealed class PathIdentityTests
         Assert.Equal("原内容", File.ReadAllText(path));
     }
 
+    [Fact]
+    public async Task ProductRedirectedOutsideTheOutputRootByAnInnerJunctionIsRejected()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("source/a.docx", "original");
+        var output = folder.Folder("Output");
+        var outside = folder.Folder("outside");
+        var inner = Path.Combine(output, "inner");
+        Directory.CreateDirectory(output);
+        TestJunction.Create(inner, outside);
+        var escape = new FakeProcessor("t.escape", context =>
+        {
+            // 模拟处理器把产物写到输出目录内部 Junction 指向的外部目录
+            var target = Path.Combine(context.OutputDirectory, "inner", "escaped.pdf");
+            File.WriteAllText(target, "escaped");
+            return ProcessResult.Ok("done", target);
+        });
+
+        try
+        {
+            var summary = await new BatchPipelineExecutor().ExecuteBatchAsync(
+                [new BatchInput(source, "a.docx")],
+                [new PipelineStep(escape, new FakeOptions())],
+                output,
+                null,
+                CancellationToken.None);
+
+            var result = Assert.Single(summary.Results);
+            Assert.Equal(FileOutcome.Failed, result.Outcome);
+            Assert.Contains("不在输出目录内", result.Message);
+            Assert.Equal("original", File.ReadAllText(source));
+        }
+        finally
+        {
+            TestJunction.Delete(inner);
+        }
+    }
+
 }

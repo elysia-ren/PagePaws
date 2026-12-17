@@ -597,6 +597,7 @@ public partial class MainWindowViewModel : ObservableObject
             var probe = EngineProbe.Detect();
             reportDirectory = Path.Combine(Path.GetTempPath(), "PagePaws-Diag-" + Guid.NewGuid().ToString("N"));
             var settings = _settingsStore.Current;
+            var hosts = _router.DescribeRunningHosts();
             var report = DiagnosticReportWriter.Write(
                 reportDirectory,
                 typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
@@ -604,7 +605,9 @@ public partial class MainWindowViewModel : ObservableObject
                 $"64位视图：{EngineProbeResult.NameOf(probe.Server64)}；32位视图：{EngineProbeResult.NameOf(probe.Server32)}",
                 settings,
                 LogDirectory,
-                DateTime.Now);
+                DateTime.Now,
+                hostStatus: hosts.Count == 0 ? "本次启动后尚未使用文档引擎" : string.Join(Environment.NewLine, hosts),
+                recentLog: DiagnosticReportWriter.ReadRecentLog(LogDirectory));
             File.Copy(report, dialog.FileName, overwrite: true);
             exported = true;    // 已成功复制；清理临时目录失败不影响导出结果
             StatusText = $"诊断信息已导出：{dialog.FileName}";

@@ -283,4 +283,39 @@ public sealed class EngineHostTests
         Assert.NotEqual(hostPid, client.HostProcessId);
         Assert.Contains("BETA_TOKEN", OpenXmlTestDocs.BodyText(path));
     }
+
+    [Fact]
+    public async Task Client_CancelDuringRequestWaitsForHostInsteadOfReportingTooEarly()
+    {
+        using var folder = new TempFolder().Create();
+        using var client = new EngineHostClient(HostX64);
+        var path = Path.Combine(folder.FullPath, "big.docx");
+        OpenXmlTestDocs.Create(path, d =>
+        {
+            for (var i = 0; i < 800; i++)
+                OpenXmlTestDocs.AddParagraph(d, $"第{i}段 ALPHA_TOKEN 一些正文。");
+        });
+
+        await client.GetEngineInfoAsync();
+        using var cts = new CancellationTokenSource();
+        var requestWritten = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.RequestWritten += _ => requestWritten.TrySetResult(true);
+        var inflight = client.ExecuteAsync(
+            "word.deep_replace",
+            typeof(DocBatchMaster.Engines.Processors.DocEngine.ReplaceOptions),
+            new DocBatchMaster.Engines.Processors.DocEngine.ReplaceOptions { FindText = "ALPHA_TOKEN", ReplaceText = "BETA_TOKEN" },
+            Context(path), cts.Token);
+        await requestWritten.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => inflight);
+
+        // 客户端只在宿主确认（或超时）后才返回；此时宿主仍能继续处理下一个请求。
+        var next = await client.ExecuteAsync(
+            "word.deep_replace",
+            typeof(DocBatchMaster.Engines.Processors.DocEngine.ReplaceOptions),
+            new DocBatchMaster.Engines.Processors.DocEngine.ReplaceOptions { FindText = "BETA_TOKEN", ReplaceText = "GAMMA_TOKEN" },
+            Context(path));
+        Assert.True(next.IsSuccess, next.Message);
+    }
 }

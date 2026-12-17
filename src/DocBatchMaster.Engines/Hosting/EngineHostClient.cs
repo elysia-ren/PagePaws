@@ -27,6 +27,8 @@ public sealed class EngineHostClient : IDisposable
     private Task? _stderrLoop;
     private int _nextId;
     private volatile bool _disposed;
+    /// <summary>取消后等待宿主收尾的最长时间：宿主在保存等不可中断阶段时不会无限等。</summary>
+    internal static TimeSpan CancelSettleTimeout { get; set; } = TimeSpan.FromSeconds(20);
 
     public EngineHostClient(string executablePath)
     {
@@ -133,7 +135,9 @@ public sealed class EngineHostClient : IDisposable
         using var registration = token.Register(() =>
         {
             _ = SendCancelAsync(requestId);
-            tcs.TrySetCanceled(token);
+            // 不立刻宣告取消：等宿主确认（cancelled / result / error / 宿主退出）后再定稿，
+            // 否则界面会显示“已取消”而宿主仍可能在保存文件。超时后仍按取消返回，不无限等待。
+            _ = SettleAfterCancelAsync(requestId, tcs, token);
         });
 
         EngineHostResponse response;
@@ -155,10 +159,23 @@ public sealed class EngineHostClient : IDisposable
                 Message = response.Message ?? string.Empty,
                 OutputFilePath = response.OutputFilePath,
             },
-            "cancelled" => throw new OperationCanceledException("操作已取消", token),
+            "cancelled" => throw new OperationCanceledException(response.Message ?? "操作已取消", token),
             "error" => throw new EngineHostException(response.Error ?? response.Message ?? "文档引擎宿主处理失败"),
             _ => throw new EngineHostException($"文档引擎宿主返回了未知消息类型：{response.Type}"),
         };
+    }
+
+    private static async Task SettleAfterCancelAsync(
+        int requestId, TaskCompletionSource<EngineHostResponse> tcs, CancellationToken token)
+    {
+        var timeout = Task.Delay(CancelSettleTimeout, CancellationToken.None);
+        var completed = await Task.WhenAny(tcs.Task, timeout).ConfigureAwait(false);
+        if (completed == timeout)
+        {
+            // 宿主在超时内没有确认：按取消返回，不无限等待。
+            tcs.TrySetCanceled(token);
+        }
+        // 宿主先返回时不再改写结果：cancelled/result/error 都交给正常响应路径，保持一致。
     }
 
     public async Task<EngineHostResponse> GetEngineInfoAsync(CancellationToken token = default)

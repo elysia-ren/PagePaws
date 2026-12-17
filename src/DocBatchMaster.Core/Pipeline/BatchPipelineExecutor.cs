@@ -162,6 +162,11 @@ public sealed class BatchPipelineExecutor
                 {
                     if (OutputRootChanged(outputRoot, expectedOutput))
                         return new FileBatchResult(input, FileOutcome.Failed, "输出目录在批次中被切换，已停止处理该文件", context.WorkingPath);
+                    // 产物可能落在输出目录内部的 Junction 后面：按真实物理路径复核，绝不让后续步骤写穿到输出根之外。
+                    if (!IsPhysicallyInside(result.OutputFilePath, expectedOutput.PhysicalPath))
+                        return new FileBatchResult(input, FileOutcome.Failed,
+                            "上一步的产物不在输出目录内（可能经过链接/重定向），已停止处理该文件",
+                            context.WorkingPath);
                     context.WorkingPath = result.OutputFilePath;                  // 上一步的产物交给下一步
                     workingPath = context.WorkingPath;
                 }
@@ -206,6 +211,12 @@ public sealed class BatchPipelineExecutor
         if (!string.Equals(current.PhysicalPath, expected.PhysicalPath, StringComparison.OrdinalIgnoreCase)) return true;
         if (expected.Identity is { } expectedId && current.Identity is { } currentId && expectedId != currentId) return true;
         return false;
+    }
+
+    private static bool IsPhysicallyInside(string path, string expectedRootPhysicalPath)
+    {
+        if (!PathIdentity.TryResolveExisting(path, out var resolved, out _)) return false;
+        return PathIdentity.IsSameOrInside(resolved.PhysicalPath, expectedRootPhysicalPath);
     }
 
     /// <summary>

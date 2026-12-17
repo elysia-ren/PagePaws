@@ -13,7 +13,9 @@ public static class DiagnosticReportWriter
         string officeProbe,
         AppSettings settings,
         string logDirectory,
-        DateTime timestamp)
+        DateTime timestamp,
+        string? hostStatus = null,
+        string? recentLog = null)
     {
         Directory.CreateDirectory(destinationDirectory);
         var path = Path.Combine(destinationDirectory, $"PagePaws-诊断信息_{timestamp:yyyyMMdd_HHmmss}.txt");
@@ -35,7 +37,46 @@ public static class DiagnosticReportWriter
         builder.AppendLine($"窗口：{settings.WindowWidth}x{settings.WindowHeight}，最大化={settings.WindowMaximized}");
         builder.AppendLine($"设置结构版本：{settings.SchemaVersion}");
         builder.AppendLine($"日志目录：{logDirectory}");
+        if (!string.IsNullOrWhiteSpace(hostStatus))
+        {
+            builder.AppendLine();
+            builder.AppendLine("== 引擎宿主状态 ==");
+            builder.AppendLine(hostStatus);
+        }
+        if (!string.IsNullOrWhiteSpace(recentLog))
+        {
+            builder.AppendLine();
+            builder.AppendLine("== 最近日志（最多 200 行，仅本机日志，不含文档内容） ==");
+            builder.AppendLine(recentLog);
+        }
         File.WriteAllText(path, builder.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
         return path;
+    }
+
+    /// <summary>读取日志目录里最新的日志文件尾部；读取失败返回 null，不影响诊断导出。</summary>
+    public static string? ReadRecentLog(string logDirectory, int maxLines = 200)
+    {
+        try
+        {
+            if (!Directory.Exists(logDirectory)) return null;
+            var latest = Directory.EnumerateFiles(logDirectory, "log-*.txt")
+                .Select(path => new FileInfo(path))
+                .OrderByDescending(info => info.LastWriteTimeUtc)
+                .FirstOrDefault();
+            if (latest is null) return null;
+            using var stream = new FileStream(latest.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            var lines = new Queue<string>(maxLines);
+            while (reader.ReadLine() is { } line)
+            {
+                lines.Enqueue(line);
+                if (lines.Count > maxLines) lines.Dequeue();
+            }
+            return lines.Count == 0 ? null : string.Join(Environment.NewLine, lines);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 }

@@ -72,14 +72,16 @@
                             </Grid>
                         </Border>
                         <Button Style="{StaticResource SidebarActionButton}"
-                                Command="{Binding OpenOutputFolderCommand}" Margin="0,0,0,5">
+                                Command="{Binding OpenOutputFolderCommand}" Margin="0,0,0,5"
+                                AutomationProperties.Name="打开输出文件夹">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="▱" FontSize="18" Width="28" HorizontalAlignment="Center" />
                                 <TextBlock Text="输出文件夹" Margin="7,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                         <Button Style="{StaticResource SidebarActionButton}"
-                                Command="{Binding OpenLogFolderCommand}">
+                                Command="{Binding OpenLogFolderCommand}"
+                                AutomationProperties.Name="打开运行日志文件夹">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="◷" FontSize="18" Width="28" HorizontalAlignment="Center" />
                                 <TextBlock Text="运行日志" Margin="7,0,0,0" VerticalAlignment="Center" />
@@ -89,13 +91,15 @@
 
                     <StackPanel Grid.Row="6">
                         <Button Style="{StaticResource SidebarActionButton}" Command="{Binding ExportDiagnosticsCommand}"
-                                Margin="0,0,0,5" ToolTip="导出本地诊断信息（不含文档内容，不自动上传）">
+                                Margin="0,0,0,5" ToolTip="导出本地诊断信息（不含文档内容，不自动上传）"
+                                AutomationProperties.Name="导出诊断信息">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="⤓" FontSize="17" Width="28" HorizontalAlignment="Center" />
                                 <TextBlock Text="导出诊断信息" Margin="7,0,0,0" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Style="{StaticResource SidebarActionButton}" Command="{Binding OpenAboutCommand}">
+                        <Button Style="{StaticResource SidebarActionButton}" Command="{Binding OpenAboutCommand}"
+                                AutomationProperties.Name="关于稿纸猫">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="ⓘ" FontSize="17" Width="28" HorizontalAlignment="Center" />
                                 <TextBlock Text="关于稿纸猫" Margin="7,0,0,0" VerticalAlignment="Center" />

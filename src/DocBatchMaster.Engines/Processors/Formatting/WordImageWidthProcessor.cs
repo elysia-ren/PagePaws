@@ -54,7 +54,9 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
         var trackRevisions = WordFormattingRunner.ReadTrackRevisions(doc);
         var shapes = rcws.Use(doc.InlineShapes);
         var count = shapes.Count;
-        if (count == 0)
+        var floatingShapes = rcws.Use(doc.Shapes);
+        var floatingShapeCount = floatingShapes.Count;
+        if (count == 0 && (!options.IncludeFloatingImages || floatingShapeCount == 0))
         {
             return WordFormattingRunner.Finish(
                 doc, false, string.Empty, "未找到嵌入式图片，文件未改动", context, trackRevisions);
@@ -62,11 +64,14 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
 
         var targetPoints = (float)(options.WidthCm * PointsPerCm);
         var resized = 0;
+        var inlineResized = 0;
+        var floatingResized = 0;
         var aspectAdjusted = 0;
         var skippedSmall = 0;
         var skippedTooSmall = 0;
         var floatingProcessed = 0;
         var floatingFailed = 0;
+        var inlineFailed = 0;
 
         for (var i = 1; i <= count; i++)
         {
@@ -77,18 +82,19 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
 
             try
             {
-                if (shape.LockAspectRatio != Office.MsoTriState.msoTrue)
-                {
-                    shape.LockAspectRatio = Office.MsoTriState.msoTrue;
-                    aspectAdjusted++;
-                }
-
+                // 先按原宽度过滤：被忽略的小图不做任何修改（连纵横比锁也不改）
                 var currentWidth = shape.Width;
                 if (options.IgnoreSmallerThanPoints > 0 && currentWidth < options.IgnoreSmallerThanPoints)
                 {
                     skippedTooSmall++;
                     continue;
                 }
+                if (shape.LockAspectRatio != Office.MsoTriState.msoTrue)
+                {
+                    shape.LockAspectRatio = Office.MsoTriState.msoTrue;
+                    aspectAdjusted++;
+                }
+                // 默认“小图不放大”保持旧版行为：不放大，但锁定纵横比并计入实际改动
                 if (options.DontEnlargeSmallImages && currentWidth <= targetPoints + 0.01f)
                 {
                     skippedSmall++;
@@ -98,26 +104,25 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
 
                 shape.Width = targetPoints;
                 resized++;
+                inlineResized++;
             }
             catch (COMException)
             {
-                // 个别图片不支持缩放就跳过
+                inlineFailed++;
             }
         }
 
         if (options.IncludeFloatingImages)
         {
-            var floatingShapes = rcws.Use(doc.Shapes);
-            var shapeCount = floatingShapes.Count;
-            for (var i = 1; i <= shapeCount; i++)
+            for (var i = 1; i <= floatingShapeCount; i++)
             {
                 token.ThrowIfCancellationRequested();
                 try
                 {
                     object key = i;
                     var shape = rcws.Use(floatingShapes.get_Item(ref key));
-                    // 水印形状（固定名称）和组合/画布形状不是图片，跳过
-                    if (shape.Name == WordWatermarkProcessor.WatermarkShapeName) continue;
+                    // 水印形状和组合/画布形状不是图片，跳过
+                    if (WordWatermarkProcessor.IsWatermarkShapeName(shape.Name)) continue;
                     if (shape.Type != Office.MsoShapeType.msoPicture && shape.Type != Office.MsoShapeType.msoLinkedPicture) continue;
                     var currentWidth = shape.Width;
                     if (options.IgnoreSmallerThanPoints > 0 && currentWidth < options.IgnoreSmallerThanPoints) continue;
@@ -130,6 +135,7 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
                     if (Math.Abs(currentWidth - targetPoints) <= 0.01f) { floatingProcessed++; continue; }
                     shape.Width = targetPoints;
                     resized++;
+                    floatingResized++;
                     floatingProcessed++;
                 }
                 catch (COMException)
@@ -140,16 +146,23 @@ public sealed class WordImageWidthProcessor(WordComHost host) : FileProcessorBas
         }
 
         var details = new List<string>();
-        if (resized > 0) details.Add($"统一 {resized} 张嵌入式图片宽度为 {options.WidthCm:0.##} 厘米");
+        if (inlineResized > 0) details.Add($"统一 {inlineResized} 张嵌入式图片宽度为 {options.WidthCm:0.##} 厘米");
+        if (floatingResized > 0) details.Add($"统一 {floatingResized} 张浮动图片宽度为 {options.WidthCm:0.##} 厘米");
         if (aspectAdjusted > 0) details.Add($"锁定 {aspectAdjusted} 张图片的纵横比");
         if (skippedSmall > 0) details.Add($"{skippedSmall} 张小图未放大");
         if (skippedTooSmall > 0) details.Add($"{skippedTooSmall} 张小于忽略阈值");
-        if (floatingProcessed > 0) details.Add($"另处理 {floatingProcessed} 张浮动图片");
+        if (floatingProcessed > 0 && floatingResized == 0) details.Add($"另有 {floatingProcessed} 张浮动图片已符合要求");
         if (floatingFailed > 0) details.Add($"{floatingFailed} 张浮动图片处理失败");
+        if (inlineFailed > 0) details.Add($"{inlineFailed} 张嵌入式图片处理失败");
         var changed = resized > 0 || aspectAdjusted > 0;
-        var message = changed
-            ? "已" + string.Join("，", details)
-            : "图片宽度与纵横比已符合要求，文件未改动";
-        return WordFormattingRunner.Finish(doc, changed, message, "图片宽度已符合要求，文件未改动", context, trackRevisions);
+        // 被忽略的小图不应计入“已符合要求”的成功结论；有失败时保留“文件未改动”说明
+        var anySkipped = skippedSmall > 0 || skippedTooSmall > 0 || floatingFailed > 0 || inlineFailed > 0;
+        var unchangedMessage = anySkipped
+            ? "图片宽度未改动：" + string.Join("，", details)
+            : "图片宽度已符合要求，文件未改动";
+        if (!changed)
+            return WordFormattingRunner.Finish(doc, false, string.Empty, unchangedMessage, context, trackRevisions);
+        var message = "已" + string.Join("，", details);
+        return WordFormattingRunner.Finish(doc, true, message, string.Empty, context, trackRevisions);
     }
 }

@@ -164,4 +164,67 @@ public sealed class M3WatermarkTests(EngineTestFixture engine)
         Assert.False(missingImage.IsSuccess);
         Assert.Contains("不存在", missingImage.Message);
     }
+
+    [Fact]
+    public async Task Watermark_OnlyEvenAndOddEvenScopesHandleExpectedPageLayers()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = RepoFixtures.Copy("basic.docx", folder.Folder("src"));
+        var processor = (IFileProcessor)engine.Watermark;
+
+        var even = await processor.ExecuteAsync(new WatermarkOptions { PageScope = "仅偶数页" }, Context(path), CancellationToken.None);
+        Assert.True(even.IsSuccess, even.Message);
+        Assert.Single(HeaderWatermarks(engine, path, 1));      // 主动启用奇偶页眉后主/奇数页眉也存在
+        Assert.Single(HeaderWatermarks(engine, path, 3));      // 偶数页眉
+        // 仅偶数页只替换偶数页眉：先清空后只加偶数页
+        var deleteEven = await processor.ExecuteAsync(
+            new WatermarkOptions { DeleteExisting = true, PageScope = "仅偶数页" }, Context(path), CancellationToken.None);
+        Assert.True(deleteEven.IsSuccess, deleteEven.Message);
+        Assert.Empty(HeaderWatermarks(engine, path, 3));
+        Assert.Empty(HeaderWatermarks(engine, path, 1));      // “仅偶数页”没有在奇数页眉写过水印
+
+        var both = await processor.ExecuteAsync(new WatermarkOptions { PageScope = "仅奇偶页" }, Context(path), CancellationToken.None);
+        Assert.True(both.IsSuccess, both.Message);
+        Assert.Single(HeaderWatermarks(engine, path, 1));
+        Assert.Single(HeaderWatermarks(engine, path, 3));
+    }
+
+    [Fact]
+    public async Task Watermark_SpecifiedSectionOutOfRangeFailsWithoutChangingFile()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = RepoFixtures.Copy("basic.docx", folder.Folder("src"));
+        var before = File.ReadAllBytes(path);
+
+        var result = await ((IFileProcessor)engine.Watermark).ExecuteAsync(
+            new WatermarkOptions { PageScope = "仅指定节", SectionIndex = 99 }, Context(path), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("超出范围", result.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task Watermark_TransparencyProducesTranslucentText()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = RepoFixtures.Copy("basic.docx", folder.Folder("src"));
+        var result = await ((IFileProcessor)engine.Watermark).ExecuteAsync(
+            new WatermarkOptions { TransparencyPercent = 30 }, Context(path), CancellationToken.None);
+        Assert.True(result.IsSuccess, result.Message);
+        var transparency = EngineDocBuilder.Inspect(engine.Host, path, doc =>
+        {
+            dynamic shapes = doc.Sections[1].Headers[1].Shapes;
+            dynamic shape = shapes[1];
+            return Convert.ToSingle(shape.Fill.Transparency);
+        });
+        // FillFormat.Transparency 是 0–1 的比例，30% 不透明度对应 0.7 透明
+        Assert.InRange(transparency, 0.65f, 0.75f);
+    }
 }

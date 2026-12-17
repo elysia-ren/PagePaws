@@ -17,6 +17,7 @@ using DocBatchMaster.Engines.Hosting;
 using DocBatchMaster.Engines.Processors.DocEngine;
 using DocBatchMaster.Engines.Processors.Formatting;
 using DocBatchMaster.Engines.Processors.OpenXml;
+using DocBatchMaster.Engines.Validation;
 using DocBatchMaster.UI;
 using Microsoft.Win32;
 using Serilog;
@@ -74,6 +75,8 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private double _windowHeight = 760;
     [ObservableProperty] private double _progressValue;
     [ObservableProperty] private double _progressMaximum = 1;
+    /// <summary>输出时是否保留源文件夹的子目录结构（默认保留）。</summary>
+    [ObservableProperty] private bool _preserveFolderHierarchy = true;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(StartCommand))]
@@ -184,14 +187,13 @@ public partial class MainWindowViewModel : ObservableObject
     public void SaveSettings()
     {
         _settingsSaveTimer?.Stop();
-        var settings = new AppSettings
-        {
-            Engine = EnginePreference,
-            OutputDirectory = OutputDirectory.Trim(),
-            WindowWidth = WindowWidth,
-            WindowHeight = WindowHeight,
-            WindowMaximized = WindowMaximized,
-        };
+        // 写回 Load 得到的同一个对象：保留 SchemaVersion、未知扩展字段以及未在本版本使用的旧字段。
+        var settings = _settingsStore.Current;
+        settings.Engine = EnginePreference;
+        settings.OutputDirectory = OutputDirectory.Trim();
+        settings.WindowWidth = WindowWidth;
+        settings.WindowHeight = WindowHeight;
+        settings.WindowMaximized = WindowMaximized;
         if (!_settingsStore.Save(settings)) StatusText = "设置保存失败（请检查磁盘权限）";
     }
 
@@ -217,7 +219,8 @@ public partial class MainWindowViewModel : ObservableObject
                 list,
                 GetAllowedExtensions(),
                 excluded,
-                onSourceSkipped: (path, reason) => skipped.Add((path, reason)));
+                onSourceSkipped: (path, reason) => skipped.Add((path, reason)),
+                preserveFolderHierarchy: PreserveFolderHierarchy);
             var added = 0;
             foreach (var input in collected)
             {
@@ -240,6 +243,7 @@ public partial class MainWindowViewModel : ObservableObject
     }
 
     private IReadOnlySet<string> GetAllowedExtensions()
+
     {
         // 还没有处理器时，先按常见的 Word 文档类型收文件，界面骨架可以正常试用。
         if (AvailableProcessors.Count == 0) return KnownDocumentExtensions;
@@ -378,7 +382,7 @@ public partial class MainWindowViewModel : ObservableObject
         }
         foreach (var step in enabledSteps)
         {
-            if (ValidateStepOptions(step.Options) is { } stepProblem)
+            if (OptionValidator.Validate(step.Options) is { } stepProblem)
             {
                 StatusText = stepProblem;
                 return;
@@ -414,15 +418,25 @@ public partial class MainWindowViewModel : ObservableObject
                 Log.Information("结果共 {Count} 条，界面仅显示最近 {Max} 条（完整结果已写入报告）", summary.Results.Count, MaxDisplayedResults);
             ProgressValue = summary.Results.Count;
 
-            var reportPath = BatchReportWriter.Write(outputRoot, summary.Results, startedAt);
             var success = summary.CountOf(FileOutcome.Success);
             var failed = summary.CountOf(FileOutcome.Failed);
             var skipped = summary.CountOf(FileOutcome.Skipped);
             var cancelled = summary.CountOf(FileOutcome.Cancelled);
-            var report = Path.GetRelativePath(Path.GetFullPath(outputRoot), Path.GetFullPath(reportPath));
-            StatusText = summary.WasCancelled
-                ? $"已取消：完成 {success}，失败 {failed}，跳过 {skipped}，已取消 {cancelled}；报告：{report}"
-                : $"处理完成：完成 {success}，失败 {failed}，跳过 {skipped}；报告：{report}";
+            string reportNote;
+            try
+            {
+                var reportPath = BatchReportWriter.Write(outputRoot, summary.Results, startedAt);
+                reportNote = "；报告：" + Path.GetRelativePath(Path.GetFullPath(outputRoot), Path.GetFullPath(reportPath));
+            }
+            catch (Exception reportError) when (reportError is IOException or UnauthorizedAccessException)
+            {
+                Log.Error(reportError, "处理报告写入失败");
+                reportNote = "；报告写入失败：" + reportError.Message;
+            }
+            var summaryText = summary.WasCancelled
+                ? $"已取消：完成 {success}，失败 {failed}，跳过 {skipped}，已取消 {cancelled}"
+                : $"处理完成：完成 {success}，失败 {failed}，跳过 {skipped}";
+            StatusText = summaryText + reportNote;
             Log.Information("批次结束 {Status}", StatusText);
         }
         catch (Exception ex)
@@ -487,40 +501,6 @@ public partial class MainWindowViewModel : ObservableObject
         return JsonSerializer.Deserialize(json, type)
                ?? throw new InvalidOperationException($"无法复制步骤参数：{type.Name}");
     }
-
-    private static string? ValidateStepOptions(object options) => options switch
-    {
-        ReplaceOptions replace when string.IsNullOrWhiteSpace(replace.FindText)
-            => "「全文档深度查找替换」的查找内容不能为空",
-        CleanupOptions cleanup when !cleanup.RemoveEmptyParagraphs && !cleanup.TrimEdgeSpaces && !cleanup.CollapseRepeatedSpaces
-            => "「清理空段落与多余空格」至少勾选一项",
-        UnifyFormatOptions format when string.IsNullOrWhiteSpace(format.FontNameFarEast)
-            && string.IsNullOrWhiteSpace(format.FontNameAscii)
-            && format.FontSize <= 0 && format.FirstLineIndentChars <= 0 && format.LineSpacingMultiple <= 0
-            => "「统一字体与段落格式」至少设置一项要统一的格式",
-        UnifyFormatOptions format when format.FontSize < 0 || format.FirstLineIndentChars < 0 || format.LineSpacingMultiple < 0
-            => "「统一字体与段落格式」的字号、首行缩进和行距不能为负数",
-        WatermarkOptions watermark when string.IsNullOrWhiteSpace(watermark.ImagePath) && string.IsNullOrWhiteSpace(watermark.Text)
-            => "「添加文字/图片水印」水印文字不能为空，或者指定水印图片",
-        WatermarkOptions watermark when !string.IsNullOrWhiteSpace(watermark.ImagePath) && !File.Exists(watermark.ImagePath.Trim())
-            => "「添加文字/图片水印」指定的水印图片不存在",
-        WatermarkOptions watermark when watermark.FontSize <= 0
-            => "「添加文字/图片水印」水印字号必须大于 0",
-        WatermarkOptions watermark when watermark.ImageWidthPercent is <= 0 or > 200
-            => "「添加文字/图片水印」图片宽度百分比应在 1–200 之间",
-        ImageWidthOptions image when image.WidthCm <= 0 || image.WidthCm > 200
-            => "「统一图片宽度」图片宽度应在 0–200 厘米之间",
-        TableStyleOptions table when string.IsNullOrWhiteSpace(table.TableStyle)
-            => "「统一表格样式」表格样式名不能为空",
-        OpenXmlReplaceOptions fast when string.IsNullOrWhiteSpace(fast.FindText)
-            => "「极速纯文本替换（OpenXML）」的查找内容不能为空",
-        ExtractImagesOptions extract when !string.IsNullOrWhiteSpace(extract.FolderSuffix)
-            && extract.FolderSuffix.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
-            => "「提取文档原图」的图片文件夹后缀不能包含文件名非法字符",
-        CleanMetadataOptions clean when !clean.ClearCoreProperties && !clean.ClearAppProperties && !clean.RemoveCustomProperties
-            => "「清理隐私元数据」至少勾选一项",
-        _ => null,
-    };
 
     [RelayCommand(CanExecute = nameof(CanCancel))]
     private void Cancel()
@@ -601,6 +581,8 @@ public partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void ExportDiagnostics()
     {
+        string? reportDirectory = null;
+        var exported = false;
         try
         {
             var dialog = new Microsoft.Win32.SaveFileDialog
@@ -613,29 +595,29 @@ public partial class MainWindowViewModel : ObservableObject
             var directory = Path.GetDirectoryName(dialog.FileName);
             if (string.IsNullOrEmpty(directory)) return;
             var probe = EngineProbe.Detect();
-            var reportDirectory = Path.Combine(Path.GetTempPath(), "PagePaws-Diag-" + Guid.NewGuid().ToString("N"));
+            reportDirectory = Path.Combine(Path.GetTempPath(), "PagePaws-Diag-" + Guid.NewGuid().ToString("N"));
+            var settings = _settingsStore.Current;
             var report = DiagnosticReportWriter.Write(
                 reportDirectory,
                 typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.0.0",
                 EngineInfoText,
                 $"64位视图：{EngineProbeResult.NameOf(probe.Server64)}；32位视图：{EngineProbeResult.NameOf(probe.Server32)}",
-                new AppSettings
-                {
-                    Engine = EnginePreference,
-                    OutputDirectory = OutputDirectory,
-                    WindowWidth = WindowWidth,
-                    WindowHeight = WindowHeight,
-                    WindowMaximized = WindowMaximized,
-                },
+                settings,
                 LogDirectory,
                 DateTime.Now);
             File.Copy(report, dialog.FileName, overwrite: true);
-            Directory.Delete(reportDirectory, recursive: true);
+            exported = true;    // 已成功复制；清理临时目录失败不影响导出结果
             StatusText = $"诊断信息已导出：{dialog.FileName}";
         }
         catch (Exception ex)
         {
             StatusText = $"导出诊断信息失败：{ex.Message}";
+        }
+        finally
+        {
+            if (reportDirectory is not null)
+                try { Directory.Delete(reportDirectory, recursive: true); }
+                catch (Exception ex) { if (!exported) Log.Warning(ex, "清理诊断导出临时目录失败"); }
         }
     }
 

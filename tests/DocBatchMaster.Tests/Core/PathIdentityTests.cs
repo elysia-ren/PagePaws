@@ -184,4 +184,39 @@ public sealed class PathIdentityTests
             TestJunction.Delete(output);
         }
     }
+
+    [Fact]
+    public void CreatedWorkingCopyIsDeletedThroughItsHandleEvenIfThePathIsSwapped()
+    {
+        using var folder = new TempFolder().Create();
+        var realDir = folder.Folder("real");
+        var requested = Path.Combine(realDir, "a.docx");
+        using var source = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("工作副本内容"));
+        var handle = PathIdentity.CreateNewFileForWrite(requested, out _, out var error);
+        Assert.True(handle is not null, error);
+        PathIdentity.CopyStreamToHandle(source, handle!);
+
+        // 句柄打开期间目录不能被改名/重定向（这正是清理安全的前提）：
+        // 清理只会删掉句柄指向的这个文件，不会受之后路径变化影响。
+        Assert.ThrowsAny<IOException>(() => Directory.Move(realDir, folder.FullPath + "-moved"));
+
+        Assert.True(PathIdentity.TryMarkForDeletion(handle!));
+        handle!.Dispose();
+
+        Assert.False(File.Exists(requested));
+    }
+
+    [Fact]
+    public void CreateNewFileForWriteNeverOverwritesAnExistingFile()
+    {
+        using var folder = new TempFolder().Create();
+        var path = folder.File("existing.docx", "原内容");
+
+        var handle = PathIdentity.CreateNewFileForWrite(path, out var code, out _);
+
+        Assert.Null(handle);
+        Assert.Equal(PathIdentity.ErrorFileExists, code);
+        Assert.Equal("原内容", File.ReadAllText(path));
+    }
+
 }

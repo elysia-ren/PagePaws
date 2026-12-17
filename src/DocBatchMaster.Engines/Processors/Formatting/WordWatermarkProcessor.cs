@@ -7,6 +7,8 @@ namespace DocBatchMaster.Engines.Processors.Formatting;
 
 public sealed class WatermarkOptions
 {
+    public static IReadOnlyList<string> PageScopeLabels { get; } = ["全部页", "仅首页", "仅偶数页", "仅奇偶页", "仅指定节"];
+
     /// <summary>文字水印内容（ImagePath 为空时使用）。</summary>
     public string Text { get; set; } = "内部资料";
 
@@ -23,16 +25,16 @@ public sealed class WatermarkOptions
     /// <summary>图片水印宽度占页宽的百分比。</summary>
     public double ImageWidthPercent { get; set; } = 50;
 
-    /// <summary>水印范围：全部页/仅首页/仅奇偶页/仅指定节（1 起）。默认全部页（含奇偶页与首页，保持旧行为）。</summary>
+    /// <summary>水印范围：全部页/仅首页/仅偶数页/仅指定节（1 起）。默认全部页（含奇偶页与首页，保持旧行为）。</summary>
     public string PageScope { get; set; } = "全部页";
 
     /// <summary>仅应用于指定节（当 PageScope 为“仅指定节”时使用，1 起）。</summary>
     public int SectionIndex { get; set; } = 1;
 
-    /// <summary>删除文档中已有水印而不添加新水印。</summary>
+    /// <summary>删除文档中已有水印（本工具添加的 DBM_WATERMARK，以及 Word 内置水印形状）而不添加新水印。</summary>
     public bool DeleteExisting { get; set; }
 
-    /// <summary>水印透明度（0–100，100 为完全不透明）。</summary>
+    /// <summary>水印透明度（0–100，100 为完全不透明，默认 100 保持旧版外观）。</summary>
     public double TransparencyPercent { get; set; } = 100;
 }
 
@@ -72,8 +74,8 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
         if (!options.DeleteExisting && options.ImageWidthPercent is <= 0 or > 200) return Task.FromResult(ProcessResult.Fail("图片水印宽度百分比应在 1–200 之间"));
         if (options.TransparencyPercent is < 0 or > 100) return Task.FromResult(ProcessResult.Fail("水印透明度应在 0–100 之间"));
         var scope = options.PageScope?.Trim() ?? "全部页";
-        if (scope is not ("全部页" or "仅首页" or "仅奇偶页" or "仅指定节" or ""))
-            return Task.FromResult(ProcessResult.Fail("水印页面范围应为“全部页”“仅首页”“仅奇偶页”或“仅指定节”"));
+        if (scope is not ("全部页" or "仅首页" or "仅偶数页" or "仅奇偶页" or "仅指定节"))
+            return Task.FromResult(ProcessResult.Fail("水印页面范围应为“全部页”“仅首页”“仅偶数页”“仅奇偶页”或“仅指定节”"));
         if (scope == "仅指定节" && options.SectionIndex < 1)
             return Task.FromResult(ProcessResult.Fail("水印指定节序号必须大于等于 1"));
 
@@ -89,6 +91,12 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
         var added = 0;
         var removed = 0;
         var scope = options.PageScope?.Trim() ?? "全部页";
+        if (scope == "仅指定节" && options.SectionIndex > sections.Count)
+            return ProcessResult.Fail($"水印指定节序号超出范围：文档只有 {sections.Count} 节");
+        if (scope == "全部页" || scope == "仅偶数页" || scope == "仅指定节")
+        {
+            // 说明：所有页面范围都以“节”为单位应用到该节对应的页眉层，Word 的页眉/页脚对象模型本身不提供“只给全局奇数页加水印”的开关
+        }
 
         for (var s = 1; s <= sections.Count; s++)
         {
@@ -98,7 +106,7 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
             try { section = rcws.Use(sections[s]); }
             catch (COMException) { continue; }
 
-            var kinds = GetHeaderKinds(rcws, section, scope);
+            var kinds = GetHeaderKinds(rcws, section, scope, s);
             foreach (var kind in kinds)
             {
                 token.ThrowIfCancellationRequested();
@@ -136,24 +144,28 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
         return WordFormattingRunner.Finish(doc, true, message, string.Empty, context, trackRevisions);
     }
 
-    private static List<Word.WdHeaderFooterIndex> GetHeaderKinds(ComScope rcws, Word.Section section, string scope)
+    internal static List<Word.WdHeaderFooterIndex> GetHeaderKinds(ComScope rcws, Word.Section section, string scope, int sectionIndex = 1)
     {
         var kinds = new List<Word.WdHeaderFooterIndex> { Word.WdHeaderFooterIndex.wdHeaderFooterPrimary };
         if (scope == "仅首页")
         {
-            // 首页页眉需要 DifferentFirstPageHeaderFooter；仅首页水印时临时开启
+            // “仅首页”指整篇文档的第一页，只在第一节设置首页页眉，不对后续每一节的首页重复加水印。
+            if (sectionIndex != 1) return new List<Word.WdHeaderFooterIndex>();
             try { rcws.Use(section.PageSetup).DifferentFirstPageHeaderFooter = -1; }
             catch (COMException) { }
             return new List<Word.WdHeaderFooterIndex> { Word.WdHeaderFooterIndex.wdHeaderFooterFirstPage };
         }
-        if (scope == "仅奇偶页")
+        if (scope is "仅偶数页" or "仅奇偶页")
         {
             try { rcws.Use(section.PageSetup).OddAndEvenPagesHeaderFooter = -1; }
             catch (COMException) { }
-            return new List<Word.WdHeaderFooterIndex>
-            {
-                Word.WdHeaderFooterIndex.wdHeaderFooterEvenPages,
-            };
+            if (scope == "仅奇偶页")
+                return new List<Word.WdHeaderFooterIndex>
+                {
+                    Word.WdHeaderFooterIndex.wdHeaderFooterPrimary,
+                    Word.WdHeaderFooterIndex.wdHeaderFooterEvenPages,
+                };
+            return new List<Word.WdHeaderFooterIndex> { Word.WdHeaderFooterIndex.wdHeaderFooterEvenPages };
         }
         try
         {
@@ -184,7 +196,7 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
                 {
                     object index = i;
                     var shape = rcws.Use(shapes.get_Item(ref index));
-                    if (shape.Name == WatermarkShapeName)
+                    if (IsWatermarkShapeName(shape.Name))
                     {
                         shape.Delete();
                         removed++;
@@ -199,6 +211,11 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
         }
         return removed;
     }
+
+    /// <summary>本工具写入的形状名，以及 Word 内置水印（PowerPlusWaterMarkObject）的形状名。</summary>
+    internal static bool IsWatermarkShapeName(string? name)
+        => name == WatermarkShapeName
+           || (name is not null && name.StartsWith("PowerPlusWaterMarkObject", StringComparison.OrdinalIgnoreCase));
 
     private static void AddWatermark(
         ComScope rcws, Word.HeaderFooter header, Word.Section section,
@@ -240,12 +257,16 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
         shape.RelativeHorizontalPosition = Word.WdRelativeHorizontalPosition.wdRelativeHorizontalPositionPage;
         shape.RelativeVerticalPosition = Word.WdRelativeVerticalPosition.wdRelativeVerticalPositionPage;
         shape.Rotation = (float)options.Rotation;
-        try
+        if (imagePath is null && options.TransparencyPercent < 100)
         {
-            var fill = rcws.Use(shape.Fill);
-            fill.Transparency = (float)(100 - options.TransparencyPercent);
+            try
+            {
+                // Word/WPS 的 FillFormat.Transparency 是 0.0（不透明）–1.0（完全透明）的比例，不是 0–100。
+                var fill = rcws.Use(shape.Fill);
+                fill.Transparency = (float)((100 - options.TransparencyPercent) / 100.0);
+            }
+            catch (COMException) { /* 部分引擎不支持文字艺术字填充透明度 */ }
         }
-        catch (COMException) { /* 部分引擎不支持填充透明度 */ }
         shape.Left = (pageWidth - shape.Width) / 2;
         shape.Top = (pageHeight - shape.Height) / 2;
     }

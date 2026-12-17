@@ -199,4 +199,77 @@ public sealed class M3ImageWidthTests(EngineTestFixture engine)
         Assert.InRange(images[0].Width, expectedWidth - 1.5f, expectedWidth + 1.5f);
         Assert.InRange(images[1].Width, 48.5f, 51.5f);
     }
+
+    [Fact]
+    public async Task ImageWidth_IgnoredSmallImagesAreNotLockedOrSaved()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "ignored-small.docx");
+        var png = Path.Combine(folder.FullPath, "dot.png");
+        File.WriteAllBytes(png, EngineDocBuilder.OnePixelPng());
+        EngineDocBuilder.Build(engine.Host, path, doc =>
+        {
+            doc.Content.Text = "仅小图：";
+            dynamic range = doc.Content;
+            range.Collapse(0);
+            dynamic picture = doc.InlineShapes.AddPicture(png, false, true, range);
+            picture.LockAspectRatio = 0;
+            picture.Width = 50f;
+            picture.Height = 25f;
+        });
+        var before = File.ReadAllBytes(path);
+        using var beforeDoc = System.IO.Compression.ZipFile.OpenRead(path);
+        var beforeDocument = new StreamReader(beforeDoc.GetEntry("word/document.xml")!.Open()).ReadToEnd();
+        beforeDoc.Dispose();
+
+        var result = await ((IFileProcessor)engine.ImageWidth).ExecuteAsync(
+            new ImageWidthOptions { WidthCm = 10, IgnoreSmallerThanPoints = 100 }, Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        using var afterDoc = System.IO.Compression.ZipFile.OpenRead(path);
+        var afterDocument = new StreamReader(afterDoc.GetEntry("word/document.xml")!.Open()).ReadToEnd();
+        afterDoc.Dispose();
+        // 完全忽略：正文 XML（含图片尺寸和锁定属性）字节不变（ZIP 时间戳可能由读取方引擎重写，不能整包比字节）
+        Assert.Equal(beforeDocument, afterDocument);
+        var image = Assert.Single(ReadImages(engine, path));
+        Assert.Equal(0, image.LockAspectRatio);
+        Assert.InRange(image.Width, 48.5f, 51.5f);
+    }
+
+    [Fact]
+    public async Task ImageWidth_OnlyFloatingImagesAreResizedAndCountedCorrectly()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "floating-only.docx");
+        var png = Path.Combine(folder.FullPath, "dot.png");
+        File.WriteAllBytes(png, EngineDocBuilder.OnePixelPng());
+        EngineDocBuilder.Build(engine.Host, path, doc =>
+        {
+            doc.Content.Text = "浮动图片：";
+            dynamic range = doc.Content;
+            range.Collapse(0);
+            dynamic shape = doc.Shapes.AddPicture(png, false, true, range);
+            shape.LockAspectRatio = 0;
+            shape.Width = 300f;
+            shape.Height = 150f;
+        });
+
+        var result = await ((IFileProcessor)engine.ImageWidth).ExecuteAsync(
+            new ImageWidthOptions { WidthCm = 10, IncludeFloatingImages = true }, Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Contains("浮动图片", result.Message);
+        Assert.DoesNotContain("嵌入式", result.Message);
+        var width = EngineDocBuilder.Inspect(engine.Host, path, doc =>
+        {
+            dynamic shape = doc.Shapes[1];
+            return Convert.ToSingle(shape.Width);
+        });
+        var expected = 10 * 72f / 2.54f;
+        Assert.InRange(width, expected - 3f, expected + 3f);
+    }
 }

@@ -259,7 +259,9 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="保留原文件夹层级" Style="{StaticResource MutedText}" VerticalAlignment="Center" />
+                                <CheckBox Content="保留原文件夹层级" IsChecked="{Binding PreserveFolderHierarchy}"
+                                          Foreground="{StaticResource TextBrushSecondary}" VerticalAlignment="Center"
+                                          ToolTip="勾选时输出保留源文件夹的子目录结构；取消后所有文件平铺到输出目录（同名自动加序号）。" />
                                 <Button Grid.Column="1" Content="清空列表" Command="{Binding ClearFilesCommand}"
                                         Style="{StaticResource SmallButton}" />
                             </Grid>

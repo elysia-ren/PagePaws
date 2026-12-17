@@ -13,10 +13,6 @@ public static class BatchReportWriter
         var reportDirectory = Path.Combine(Path.GetFullPath(outputRootDir), "_报告");
         Directory.CreateDirectory(reportDirectory);
 
-        var path = Path.Combine(reportDirectory, $"处理报告_{timestamp:yyyyMMdd_HHmmss}.csv");
-        for (var n = 2; File.Exists(path); n++)
-            path = Path.Combine(reportDirectory, $"处理报告_{timestamp:yyyyMMdd_HHmmss}_{n}.csv");
-
         var builder = new StringBuilder();
         builder.Append("序号,原文件,输出相对路径,状态,说明,最终文件\r\n");
         for (var i = 0; i < results.Count; i++)
@@ -31,8 +27,25 @@ public static class BatchReportWriter
                 .Append("\r\n");
         }
 
-        File.WriteAllText(path, builder.ToString(), Utf8WithBom);
-        return path;
+        // 用 CreateNew 原子占名：并发批次在同一秒写报告时互不覆盖。
+        for (var n = 1; ; n++)
+        {
+            var path = n == 1
+                ? Path.Combine(reportDirectory, $"处理报告_{timestamp:yyyyMMdd_HHmmss}.csv")
+                : Path.Combine(reportDirectory, $"处理报告_{timestamp:yyyyMMdd_HHmmss}_{n}.csv");
+            try
+            {
+                using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                stream.Write(Utf8WithBom.GetPreamble());
+                stream.Write(Utf8WithBom.GetBytes(builder.ToString()));
+                stream.Flush(flushToDisk: true);
+                return path;
+            }
+            catch (IOException) when (File.Exists(path))
+            {
+                // 同秒已有报告，尝试下一个序号
+            }
+        }
     }
 
     public static string OutcomeLabel(FileOutcome outcome) => outcome switch

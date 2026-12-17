@@ -51,13 +51,14 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
     protected override Task<ProcessResult> ExecuteAsync(UnifyFormatOptions options, FileContext context, CancellationToken token)
     {
         if (string.IsNullOrWhiteSpace(options.FontNameFarEast) && string.IsNullOrWhiteSpace(options.FontNameAscii)
-            && options.FontSize <= 0 && options.FirstLineIndentChars <= 0 && options.LineSpacingMultiple <= 0)
+            && options.FontSize <= 0 && options.FirstLineIndentChars <= 0 && options.LineSpacingMultiple <= 0
+            && options.SpaceBefore <= 0 && options.SpaceAfter <= 0
+            && options.Alignment is "不修改" or "" or null)
             return Task.FromResult(ProcessResult.Fail("至少设置一项要统一的格式"));
-        if (options.FontSize < 0 || options.FirstLineIndentChars < 0 || options.LineSpacingMultiple < 0)
-            return Task.FromResult(ProcessResult.Fail("字号、首行缩进和行距不能为负数"));
-        if (options.SpaceBefore < 0 || options.SpaceAfter < 0)
-            return Task.FromResult(ProcessResult.Fail("段前/段后间距不能为负数"));
-        if (options.Alignment is not ("不修改" or "左对齐" or "居中" or "右对齐" or "两端对齐" or ""))
+        if (options.FontSize < 0 || options.FirstLineIndentChars < 0 || options.LineSpacingMultiple < 0
+            || options.SpaceBefore < 0 || options.SpaceAfter < 0)
+            return Task.FromResult(ProcessResult.Fail("字号、首行缩进、行距和段前/段后间距不能为负数"));
+        if ((options.Alignment?.Trim() ?? string.Empty) is not ("" or "不修改" or "左对齐" or "居中" or "右对齐" or "两端对齐"))
             return Task.FromResult(ProcessResult.Fail("段落对齐方式应为“不修改”“左对齐”“居中”“右对齐”或“两端对齐”"));
 
         return WordFormattingRunner.RunAsync(host, context, token,
@@ -166,6 +167,7 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
             "居中" => Word.WdParagraphAlignment.wdAlignParagraphCenter,
             "右对齐" => Word.WdParagraphAlignment.wdAlignParagraphRight,
             "两端对齐" => Word.WdParagraphAlignment.wdAlignParagraphJustify,
+            _ when options.Alignment is null || options.Alignment.Trim().Length == 0 || options.Alignment.Trim() == "不修改" => (Word.WdParagraphAlignment?)null,
             _ => (Word.WdParagraphAlignment?)null,
         };
         if (desiredAlignment is { } alignment && format.Alignment != alignment)

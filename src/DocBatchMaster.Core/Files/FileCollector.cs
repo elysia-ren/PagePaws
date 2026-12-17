@@ -13,7 +13,8 @@ public static class FileCollector
         IEnumerable<string> droppedPaths,
         IReadOnlySet<string> allowedExtensions,
         string? excludedDirectory = null,
-        Action<string, string>? onSourceSkipped = null)
+        Action<string, string>? onSourceSkipped = null,
+        bool preserveFolderHierarchy = true)
     {
         var wanted = new HashSet<string>(allowedExtensions, StringComparer.OrdinalIgnoreCase);
         ResolvedPath? excluded = null;
@@ -38,10 +39,12 @@ public static class FileCollector
             var identityKey = resolved.Identity is { } identity
                 ? $"id:{identity.VolumeSerialNumber}:{identity.FileIdLow}:{identity.FileIdHigh}"
                 : "path:" + resolved.PhysicalPath;
-            if (!seen.Add(identityKey)) return;                                                         // 同一个文件只收一次（含别名）
+            // 先按输出目录、扩展名、锁文件过滤，再登记身份去重；
+            // 否则同一文件的别名（如 .txt 硬链接）先被过滤掉时仍会占用身份，导致真正的 .docx 被误判为重复。
             if (excluded is not null && PathIdentity.IsSameOrInside(resolved.PhysicalPath, excluded.PhysicalPath)) return;
             if (!wanted.Contains(Path.GetExtension(full))) return;
             if (Path.GetFileName(full).StartsWith("~$", StringComparison.Ordinal)) return;              // 引擎打开文档时生成的锁文件
+            if (!seen.Add(identityKey)) return;                                                         // 同一个文件只收一次（含别名）
             sources.Add((full, relative));
         }
 
@@ -55,7 +58,9 @@ public static class FileCollector
             {
                 var root = PathNormalizer.Normalize(path);
                 foreach (var file in Directory.EnumerateFiles(root, "*", ScanOptions))
-                    Add(file, Path.GetRelativePath(root, file));     // 保留子目录结构
+                    Add(file, preserveFolderHierarchy
+                        ? Path.GetRelativePath(root, file)           // 保留子目录结构
+                        : Path.GetFileName(file));                  // 全部平铺
             }
         }
 

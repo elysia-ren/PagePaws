@@ -183,4 +183,33 @@ public sealed class M3TableStyleTests(EngineTestFixture engine)
         Assert.Contains("符合要求", second.Message);
         Assert.Equal(before, Sha256(path));
     }
+
+    [Fact]
+    public async Task TableStyle_AutoFitOptionsAreIdempotentOnSecondRun()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = BuildSample(engine, folder);
+        var processor = (IFileProcessor)engine.TableStyle;
+        var options = new TableStyleOptions
+        {
+            TableStyle = "网格型",
+            AutoFit = "按窗口",
+            ApplyHeadingRows = true,
+            ApplyLastRow = false,
+            ApplyFirstColumn = true,
+            ApplyLastColumn = false,
+            ApplyRowBands = true,
+        };
+        var first = await processor.ExecuteAsync(options, Context(path), CancellationToken.None);
+        Assert.True(first.IsSuccess, first.Message);
+        var before = Sha256(path);
+
+        var second = await processor.ExecuteAsync(options, Context(path), CancellationToken.None);
+
+        Assert.True(second.IsSuccess, second.Message);
+        Assert.Contains("未改动", second.Message);
+        Assert.Equal(before, Sha256(path));
+    }
 }

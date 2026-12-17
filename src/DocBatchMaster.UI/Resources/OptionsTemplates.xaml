@@ -90,12 +90,12 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
-                            <TextBlock Text="PDF 书签（无 / 标题 / Word书签）" Style="{StaticResource MutedText}" />
-                            <TextBox Text="{Binding Bookmarks, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
+                            <TextBlock Text="PDF 书签" Style="{StaticResource MutedText}" />
+                            <ComboBox ItemsSource="{x:Static opts:ToPdfOptions.BookmarkLabels}" SelectedItem="{Binding Bookmarks, Mode=TwoWay}" Margin="0,3,0,0" />
                         </StackPanel>
                         <StackPanel Grid.Column="2">
-                            <TextBlock Text="优化目标（打印 / 屏幕）" Style="{StaticResource MutedText}" />
-                            <TextBox Text="{Binding OptimizeFor, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
+                            <TextBlock Text="优化目标" Style="{StaticResource MutedText}" />
+                            <ComboBox ItemsSource="{x:Static opts:ToPdfOptions.OptimizeLabels}" SelectedItem="{Binding OptimizeFor, Mode=TwoWay}" Margin="0,3,0,0" />
                         </StackPanel>
                     </Grid>
                 </StackPanel>
@@ -153,9 +153,9 @@
             </Grid>
             <TextBlock Text="行距倍数" Style="{StaticResource MutedText}" />
             <TextBox Text="{Binding LineSpacingMultiple, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+            <CheckBox Content="跳过标题样式" IsChecked="{Binding SkipHeadingStyles}" />
             <Expander Header="高级" IsExpanded="False" Margin="0,4,0,0">
                 <StackPanel>
-                    <CheckBox Content="跳过标题样式" IsChecked="{Binding SkipHeadingStyles}" Margin="0,0,0,6" />
                     <CheckBox Content="同时处理表格内段落" IsChecked="{Binding ApplyToTables}" Margin="0,0,0,8" />
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -185,40 +185,40 @@
             <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
             <TextBlock Text="水印图片路径" Style="{StaticResource MutedText}" />
             <TextBox Text="{Binding ImagePath, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="字体" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding FontName, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="字号" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
+                </StackPanel>
+            </Grid>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="旋转角度" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding Rotation, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="图片宽度（页宽 %）" Style="{StaticResource MutedText}" />
+                    <TextBox Text="{Binding ImageWidthPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
+                </StackPanel>
+            </Grid>
             <Expander Header="高级" IsExpanded="False" Margin="0,8,0,0">
                 <StackPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="字体" Style="{StaticResource MutedText}" />
-                            <TextBox Text="{Binding FontName, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Text="字号" Style="{StaticResource MutedText}" />
-                            <TextBox Text="{Binding FontSize, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
-                        </StackPanel>
-                    </Grid>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="10" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="旋转角度" Style="{StaticResource MutedText}" />
-                            <TextBox Text="{Binding Rotation, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="2">
-                            <TextBlock Text="图片宽度（页宽 %）" Style="{StaticResource MutedText}" />
-                            <TextBox Text="{Binding ImageWidthPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
-                        </StackPanel>
-                    </Grid>
-                    <TextBlock Text="页面范围（全部页 / 仅首页 / 仅奇偶页 / 仅指定节）" Style="{StaticResource MutedText}" Margin="0,8,0,3" />
-                    <TextBox Text="{Binding PageScope, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+                    <TextBlock Text="页面范围" Style="{StaticResource MutedText}" Margin="0,0,0,3" />
+                    <ComboBox ItemsSource="{x:Static fmt:WatermarkOptions.PageScopeLabels}" SelectedItem="{Binding PageScope, Mode=TwoWay}" Margin="0,0,0,8" />
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -230,11 +230,11 @@
                             <TextBox Text="{Binding SectionIndex, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
                         </StackPanel>
                         <StackPanel Grid.Column="2">
-                            <TextBlock Text="透明度（0–100）" Style="{StaticResource MutedText}" />
+                    <TextBlock Text="不透明度（0–100，100=不透明；仅文字水印生效）" Style="{StaticResource MutedText}" TextWrapping="Wrap" />
                             <TextBox Text="{Binding TransparencyPercent, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
                         </StackPanel>
                     </Grid>
-                    <CheckBox Content="删除文档中已有水印（不添加新水印）" IsChecked="{Binding DeleteExisting}" />
+                    <CheckBox Content="删除文档中已有水印（DBM 水印及 Word 内置水印，不添加新水印）" IsChecked="{Binding DeleteExisting}" Margin="0,0,0,6" />
                 </StackPanel>
             </Expander>
         </StackPanel>
@@ -248,7 +248,7 @@
             <Expander Header="高级" IsExpanded="False" Margin="0,8,0,0">
                 <StackPanel>
                     <CheckBox Content="包含浮动图片（非嵌入式）" IsChecked="{Binding IncludeFloatingImages}" Margin="0,0,0,8" />
-                    <TextBlock Text="忽略小于该宽度（磅）的图片，0=不忽略" Style="{StaticResource MutedText}" />
+                    <TextBlock Text="忽略小于该宽度（磅）的图片，0=不忽略；被忽略的图片完全不做修改" Style="{StaticResource MutedText}" TextWrapping="Wrap" />
                     <TextBox Text="{Binding IgnoreSmallerThanPoints, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,0" />
                 </StackPanel>
             </Expander>
@@ -264,13 +264,29 @@
                     <CheckBox Content="同时处理嵌套表格" IsChecked="{Binding IncludeNestedTables}" Margin="0,0,0,8" />
                     <TextBlock Text="自动调整（不修改 / 按内容 / 按窗口）" Style="{StaticResource MutedText}" />
                     <TextBox Text="{Binding AutoFit, UpdateSourceTrigger=PropertyChanged}" Margin="0,3,0,8" />
-                    <WrapPanel>
-                        <CheckBox Content="首行强调" IsChecked="{Binding ApplyHeadingRows}" Margin="0,0,14,4" />
-                        <CheckBox Content="末行强调" IsChecked="{Binding ApplyLastRow}" Margin="0,0,14,4" />
-                        <CheckBox Content="首列强调" IsChecked="{Binding ApplyFirstColumn}" Margin="0,0,14,4" />
-                        <CheckBox Content="末列强调" IsChecked="{Binding ApplyLastColumn}" Margin="0,0,14,4" />
-                        <CheckBox Content="行条纹" IsChecked="{Binding ApplyRowBands}" />
-                    </WrapPanel>
+                    <TextBlock Text="样式开关（不修改=保留原表格设置；启用/关闭=显式覆写）" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                    <UniformGrid Columns="2">
+                        <StackPanel Margin="0,0,6,6">
+                            <TextBlock Text="首行强调" Style="{StaticResource MutedText}" />
+                            <ComboBox ItemsSource="{x:Static fmt:TableStyleOptions.FlagLabels}" SelectedItem="{Binding HeadingRowsChoice, Mode=TwoWay}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Margin="6,0,0,6">
+                            <TextBlock Text="行条纹" Style="{StaticResource MutedText}" />
+                            <ComboBox ItemsSource="{x:Static fmt:TableStyleOptions.FlagLabels}" SelectedItem="{Binding RowBandsChoice, Mode=TwoWay}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,6,6">
+                            <TextBlock Text="末行强调" Style="{StaticResource MutedText}" />
+                            <ComboBox ItemsSource="{x:Static fmt:TableStyleOptions.FlagLabels}" SelectedItem="{Binding LastRowChoice, Mode=TwoWay}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Margin="6,0,0,6">
+                            <TextBlock Text="首列强调" Style="{StaticResource MutedText}" />
+                            <ComboBox ItemsSource="{x:Static fmt:TableStyleOptions.FlagLabels}" SelectedItem="{Binding FirstColumnChoice, Mode=TwoWay}" Margin="0,2,0,0" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,6,6">
+                            <TextBlock Text="末列强调" Style="{StaticResource MutedText}" />
+                            <ComboBox ItemsSource="{x:Static fmt:TableStyleOptions.FlagLabels}" SelectedItem="{Binding LastColumnChoice, Mode=TwoWay}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </UniformGrid>
                 </StackPanel>
             </Expander>
         </StackPanel>

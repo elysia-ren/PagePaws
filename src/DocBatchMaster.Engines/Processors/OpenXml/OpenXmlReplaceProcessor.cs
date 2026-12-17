@@ -64,10 +64,24 @@ public sealed class OpenXmlFastReplaceProcessor : FileProcessorBase<OpenXmlRepla
     internal static int ReplaceInParagraph(Paragraph paragraph, OpenXmlReplaceOptions options)
     {
         if (string.IsNullOrEmpty(options.FindText)) return 0;
+        if (options.ReplaceText is not null && options.ReplaceText.Any(c => c is '\t' or '\r' or '\n' or '\a' or '\0' or '\x13' or '\x14' or '\x15'))
+        {
+            // 纯文本路线不把控制字符直接写进 w:t（会显示为非法字符或破坏结构）；
+            // 需要制表符/换行/段落标记请用「全文档深度查找替换」。
+            return 0;
+        }
 
-        var nodes = CollectOwnTextNodes(paragraph);
+        var replacedTotal = 0;
+        foreach (var nodes in CollectTextSegments(paragraph))
+        {
+            replacedTotal += ReplaceInSegment(nodes, options);
+        }
+        return replacedTotal;
+    }
+
+    private static int ReplaceInSegment(List<TextNode> nodes, OpenXmlReplaceOptions options)
+    {
         if (nodes.Count == 0) return 0;
-
         var combined = string.Concat(nodes.Select(n => n.Node.Text));
         var comparison = options.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
         var matches = new List<(int Start, int End)>();
@@ -145,11 +159,25 @@ public sealed class OpenXmlFastReplaceProcessor : FileProcessorBase<OpenXmlRepla
 
     private sealed record TextNode(Text Node, int Start, int Length);
 
-    /// <summary>按文档顺序收集属于当前段落自己的 Text 节点；嵌套段落（文本框里的段落）不归外层段落，由主循环单独处理。</summary>
-    private static List<TextNode> CollectOwnTextNodes(Paragraph paragraph)
+    /// <summary>
+    /// 按文档顺序收集属于当前段落自己的 Text 节点，并在制表符、换行、分页、非文本节点处切断为独立可匹配段：
+    /// 不能把“AL” + 制表符 + “PHA” 拼成 “ALPHA” 造成跨结构误匹配。
+    /// 嵌套段落（文本框里的段落）不归外层段落，由主循环单独处理。
+    /// </summary>
+    private static List<List<TextNode>> CollectTextSegments(Paragraph paragraph)
     {
-        var result = new List<TextNode>();
+        var segments = new List<List<TextNode>>();
+        var current = new List<TextNode>();
         var offset = 0;
+
+        void CutSegment()
+        {
+            if (current.Count > 0)
+            {
+                segments.Add(current);
+                current = new List<TextNode>();
+            }
+        }
 
         void Walk(OpenXmlElement element)
         {
@@ -159,16 +187,33 @@ public sealed class OpenXmlFastReplaceProcessor : FileProcessorBase<OpenXmlRepla
                 if (child is Text text)
                 {
                     var length = text.Text?.Length ?? 0;
-                    result.Add(new TextNode(text, offset, length));
-                    offset += length;
+                    current.Add(new TextNode(text, offset, length));
+                    if (length > 0) offset += length;
                     continue;
+                }
+                if (child is TabChar or Break or CarriageReturn
+                    or SymbolChar or NoBreakHyphen or SoftHyphen or Drawing or Picture or EmbeddedObject
+                    or FootnoteReference or EndnoteReference)
+                {
+                    CutSegment();
+                    continue;
+                }
+                if (child is DeletedText or FieldCode or DeletedFieldCode or PositionalTab or DeletedRun)
+                {
+                    CutSegment();
+                    continue;
+                }
+                if (child is InsertedRun)
+                {
+                    // 插入修订里的 w:t 仍按可见文本处理，但修订边界本身不切断段落内可见文字
                 }
                 if (child.HasChildren) Walk(child);
             }
         }
 
         Walk(paragraph);
-        return result;
+        CutSegment();
+        return segments;
     }
 
     private static bool IsWholeWord(string text, int start, int length)

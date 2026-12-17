@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.Json.Serialization;
 using DocBatchMaster.Core;
 using DocBatchMaster.Core.Interfaces;
 using DocBatchMaster.Engines.Com;
@@ -7,6 +8,8 @@ namespace DocBatchMaster.Engines.Processors.Formatting;
 
 public sealed class TableStyleOptions
 {
+    public static IReadOnlyList<string> FlagLabels { get; } = ["不修改", "启用", "关闭"];
+
     /// <summary>表格样式名（中文版可用"网格型"，英文版可用"Table Grid"，代码里会互相映射）。</summary>
     public string TableStyle { get; set; } = "网格型";
 
@@ -16,20 +19,59 @@ public sealed class TableStyleOptions
     /// <summary>是否启用首行强调。</summary>
     public bool? ApplyHeadingRows { get; set; }
 
+    [JsonIgnore]
+    public string HeadingRowsChoice
+    {
+        get => ChoiceLabel(ApplyHeadingRows);
+        set => ApplyHeadingRows = ParseChoice(value);
+    }
+
     /// <summary>是否启用末行强调。</summary>
     public bool? ApplyLastRow { get; set; }
+
+    [JsonIgnore]
+    public string LastRowChoice
+    {
+        get => ChoiceLabel(ApplyLastRow);
+        set => ApplyLastRow = ParseChoice(value);
+    }
 
     /// <summary>是否启用首列强调。</summary>
     public bool? ApplyFirstColumn { get; set; }
 
+    [JsonIgnore]
+    public string FirstColumnChoice
+    {
+        get => ChoiceLabel(ApplyFirstColumn);
+        set => ApplyFirstColumn = ParseChoice(value);
+    }
+
     /// <summary>是否启用末列强调。</summary>
     public bool? ApplyLastColumn { get; set; }
+
+    [JsonIgnore]
+    public string LastColumnChoice
+    {
+        get => ChoiceLabel(ApplyLastColumn);
+        set => ApplyLastColumn = ParseChoice(value);
+    }
 
     /// <summary>是否启用行条纹。</summary>
     public bool? ApplyRowBands { get; set; }
 
+    [JsonIgnore]
+    public string RowBandsChoice
+    {
+        get => ChoiceLabel(ApplyRowBands);
+        set => ApplyRowBands = ParseChoice(value);
+    }
+
     /// <summary>自动调整方式：不修改 / 按内容 / 按窗口。</summary>
     public string AutoFit { get; set; } = "不修改";
+
+    private static string ChoiceLabel(bool? value) => value switch { true => "启用", false => "关闭", _ => "不修改" };
+
+    private static bool? ParseChoice(string? value) => value switch { "启用" => true, "关闭" => false, _ => null };
 }
 
 /// <summary>把文档里所有表格统一为指定样式（Table.Style；Word/WPS 都没有 StyleName 属性）。</summary>
@@ -49,7 +91,7 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
     {
         if (string.IsNullOrWhiteSpace(options.TableStyle))
             return Task.FromResult(ProcessResult.Fail("表格样式名不能为空"));
-        if (options.AutoFit is not ("不修改" or "按内容" or "按窗口" or ""))
+        if (options.AutoFit?.Trim() is not ("不修改" or "按内容" or "按窗口" or ""))
             return Task.FromResult(ProcessResult.Fail("表格自动调整方式应为“不修改”“按内容”或“按窗口”"));
 
         return WordFormattingRunner.RunAsync(host, context, token,
@@ -78,6 +120,7 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
         var changed = 0;
         var failed = 0;
         var matched = 0;
+        var formattingFailures = 0;
         for (var i = 1; i <= tables.Count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -88,7 +131,7 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
             var current = ReadStyleName(rcws, table);
             if (string.Equals(current, styleName, StringComparison.OrdinalIgnoreCase))
             {
-                ApplyExtras(rcws, table, options, ref changed);
+                ApplyExtras(rcws, table, options, ref changed, ref formattingFailures);
                 matched++;
                 continue;
             }
@@ -116,7 +159,7 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
                     failed++;
                 }
             }
-            if (matched > 0) ApplyExtras(rcws, table, options, ref changed);
+            if (matched > 0) ApplyExtras(rcws, table, options, ref changed, ref formattingFailures);
         }
 
         if (changed == 0 && failed > 0)
@@ -134,7 +177,7 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
                 Word.Table outer;
                 try { outer = rcws.Use(tables[i]); }
                 catch (COMException) { continue; }
-                ApplyNested(rcws, outer, options, styleName, ref changed, ref failed, token);
+                ApplyNested(rcws, outer, options, styleName, ref changed, ref failed, ref formattingFailures, token);
             }
         }
 
@@ -144,14 +187,15 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
                 : changed > 0
                     ? $"已更新 {changed} 项表格格式（样式「{styleName}」）"
                     : $"表格样式已符合要求（{styleName}），文件未改动")
-            + (failed > 0 ? $"（{failed} 个表格设置失败）" : string.Empty);
+            + (failed > 0 ? $"（{failed} 个表格设置失败）" : string.Empty)
+            + (formattingFailures > 0 ? $"（{formattingFailures} 项附加格式设置失败）" : string.Empty);
         return WordFormattingRunner.Finish(
             doc, changed > 0, message, $"表格样式已符合要求（{styleName}），文件未改动", context, trackRevisions);
     }
 
     private static void ApplyNested(
         ComScope rcws, Word.Table parent, TableStyleOptions options, string styleName,
-        ref int changed, ref int failed, CancellationToken token)
+        ref int changed, ref int failed, ref int formattingFailures, CancellationToken token)
     {
         int count;
         try { count = parent.Tables.Count; }
@@ -172,57 +216,80 @@ public sealed class WordTableStyleProcessor(WordComHost host) : FileProcessorBas
                     }
                     catch (COMException) { failed++; }
                 }
-                ApplyExtras(rcws, nested, options, ref changed);
+                ApplyExtras(rcws, nested, options, ref changed, ref formattingFailures);
             }
             catch (COMException) { failed++; }
         }
     }
 
-    private static void ApplyExtras(ComScope rcws, Word.Table table, TableStyleOptions options, ref int changed)
+    private static void ApplyExtras(ComScope rcws, Word.Table table, TableStyleOptions options, ref int changed, ref int failures)
     {
-        try
+        // 每个属性独立 try：某个强调开关不受当前引擎支持时，不阻断其余设置的尝试与失败计数，绝不静默。
+        var localChanged = 0;
+        var localFailures = 0;
+        void TrySet(Func<bool> condition, Action apply, Func<bool>? verify = null)
         {
-            if (options.ApplyHeadingRows is { } heading && table.ApplyStyleHeadingRows != heading)
+            try
             {
-                table.ApplyStyleHeadingRows = heading;
-                changed++;
+                if (!condition()) return;
+                apply();
+                if (verify is not null && !verify())
+                {
+                    localFailures++;
+                    return;
+                }
+                localChanged++;
             }
-            if (options.ApplyLastRow is { } lastRow && table.ApplyStyleLastRow != lastRow)
+            catch (COMException)
             {
-                table.ApplyStyleLastRow = lastRow;
-                changed++;
-            }
-            if (options.ApplyFirstColumn is { } firstColumn && table.ApplyStyleFirstColumn != firstColumn)
-            {
-                table.ApplyStyleFirstColumn = firstColumn;
-                changed++;
-            }
-            if (options.ApplyLastColumn is { } lastColumn && table.ApplyStyleLastColumn != lastColumn)
-            {
-                table.ApplyStyleLastColumn = lastColumn;
-                changed++;
-            }
-            if (options.ApplyRowBands is { } rowBands && table.ApplyStyleRowBands != rowBands)
-            {
-                table.ApplyStyleRowBands = rowBands;
-                changed++;
-            }
-            switch (options.AutoFit?.Trim())
-            {
-                case "按内容":
-                    table.AutoFitBehavior(Word.WdAutoFitBehavior.wdAutoFitContent);
-                    changed++;
-                    break;
-                case "按窗口":
-                    table.AutoFitBehavior(Word.WdAutoFitBehavior.wdAutoFitWindow);
-                    changed++;
-                    break;
+                localFailures++;
             }
         }
-        catch (COMException)
+
+        TrySet(() => options.ApplyHeadingRows is { } heading && table.ApplyStyleHeadingRows != heading,
+            () => table.ApplyStyleHeadingRows = options.ApplyHeadingRows!.Value,
+            () => table.ApplyStyleHeadingRows == options.ApplyHeadingRows!.Value);
+        TrySet(() => options.ApplyLastRow is { } lastRow && table.ApplyStyleLastRow != lastRow,
+            () => table.ApplyStyleLastRow = options.ApplyLastRow!.Value,
+            () => table.ApplyStyleLastRow == options.ApplyLastRow!.Value);
+        TrySet(() => options.ApplyFirstColumn is { } firstColumn && table.ApplyStyleFirstColumn != firstColumn,
+            () => table.ApplyStyleFirstColumn = options.ApplyFirstColumn!.Value,
+            () => table.ApplyStyleFirstColumn == options.ApplyFirstColumn!.Value);
+        TrySet(() => options.ApplyLastColumn is { } lastColumn && table.ApplyStyleLastColumn != lastColumn,
+            () => table.ApplyStyleLastColumn = options.ApplyLastColumn!.Value,
+            () => table.ApplyStyleLastColumn == options.ApplyLastColumn!.Value);
+        TrySet(() => options.ApplyRowBands is { } rowBands && table.ApplyStyleRowBands != rowBands,
+            () => table.ApplyStyleRowBands = options.ApplyRowBands!.Value,
+            () => table.ApplyStyleRowBands == options.ApplyRowBands!.Value);
+
+        switch (options.AutoFit?.Trim())
         {
-            // 个别表格不支持这些附加属性时不影响主样式设置
+            case "按内容":
+            {
+                // 已有自动调整时不重复写，保证重复运行幂等
+                var already = table.AllowAutoFit && table.PreferredWidthType == Word.WdPreferredWidthType.wdPreferredWidthAuto;
+                if (!already)
+                {
+                    try { table.AutoFitBehavior(Word.WdAutoFitBehavior.wdAutoFitContent); localChanged++; }
+                    catch (COMException) { localFailures++; }
+                }
+                break;
+            }
+            case "按窗口":
+            {
+                // 按窗口调整后宽度类型为百分比（100%）；已是该状态时不再重复写入
+                var already = table.PreferredWidthType == Word.WdPreferredWidthType.wdPreferredWidthPercent
+                    && Math.Abs(table.PreferredWidth - 100f) < 0.5f;
+                if (!already)
+                {
+                    try { table.AutoFitBehavior(Word.WdAutoFitBehavior.wdAutoFitWindow); localChanged++; }
+                    catch (COMException) { localFailures++; }
+                }
+                break;
+            }
         }
+        changed += localChanged;
+        failures += localFailures;
     }
 
     /// <summary>

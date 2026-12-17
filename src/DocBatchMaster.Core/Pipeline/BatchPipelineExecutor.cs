@@ -1,5 +1,6 @@
 using DocBatchMaster.Core.Files;
 using DocBatchMaster.Core.Interfaces;
+using Microsoft.Win32.SafeHandles;
 using Serilog;
 
 namespace DocBatchMaster.Core.Pipeline;
@@ -50,8 +51,11 @@ public sealed class BatchPipelineExecutor
         // 界面会提前调用 Validate 给出友好提示；这里是最后一道保险
         if (Validate(inputs, outputRootDir) is { } problem) throw new InvalidOperationException(problem);
 
+        var cancelled = false;
         var outputRoot = Path.GetFullPath(outputRootDir);
         Directory.CreateDirectory(outputRoot);
+        if (!PathIdentity.TryResolveExisting(outputRoot, out var expectedOutput, out var rootError))
+            throw new InvalidOperationException("无法确认输出目录的真实位置：" + rootError);
 
         for (var i = 0; i < inputs.Count; i++)
         {
@@ -59,6 +63,7 @@ public sealed class BatchPipelineExecutor
             FileBatchResult result;
             if (token.IsCancellationRequested)
             {
+                cancelled = true;
                 result = new FileBatchResult(input, FileOutcome.Cancelled, "已取消，未处理", null);
             }
             else
@@ -67,48 +72,62 @@ public sealed class BatchPipelineExecutor
                 var liveProblem = PathIdentity.ValidateOutputIsolation(outputRoot, [input.SourcePath]);
                 result = liveProblem is not null
                     ? new FileBatchResult(input, FileOutcome.Failed, "输出目录安全校验失败：" + liveProblem, null)
-                    : await ProcessOneAsync(input, steps, outputRoot, token).ConfigureAwait(false);
+                    : await ProcessOneAsync(input, steps, outputRoot, expectedOutput, token).ConfigureAwait(false);
             }
             results.Add(result);
+            if (result.Outcome == FileOutcome.Cancelled) cancelled = true;
             progress?.Report(new BatchProgress(i + 1, inputs.Count, result));
         }
-        return new BatchSummary(results, token.IsCancellationRequested);
+        return new BatchSummary(results, cancelled);
     }
 
     private static async Task<FileBatchResult> ProcessOneAsync(
         BatchInput input,
         IReadOnlyList<PipelineStep> steps,
         string outputRoot,
+        ResolvedPath expectedOutput,
         CancellationToken token)
     {
         string? workingPath = null;
         FileContext? context = null;
+        SafeFileHandle? workingHandle = null;
+        string workingError = string.Empty;
+        var createdPath = false;
+        var handedOff = false;
         try
         {
             var requestedPath = Path.GetFullPath(Path.Combine(outputRoot, input.RelativePath));
             if (!PathIdentity.IsSameOrInside(requestedPath, outputRoot))
                 return new FileBatchResult(input, FileOutcome.Failed, "输出路径超出输出目录，已拒绝写入", null);
-            workingPath = PathNormalizer.UniquePath(requestedPath);
-            Directory.CreateDirectory(Path.GetDirectoryName(workingPath)!);
-            File.Copy(input.SourcePath, workingPath, overwrite: false);     // 唯一路径，不会覆盖已有结果/手工文件
+            // 通过句柄创建并写入工作副本：创建之后即使输出目录被换成指向源目录的 Junction，
+            // 后续清理按句柄标记删除，只会删掉这个刚创建的文件，不会误删原件。
+            var created = CreateWorkingCopy(input.SourcePath, requestedPath, out workingPath, out workingHandle, out workingError);
+            createdPath = created;
+            if (!created)
+                return new FileBatchResult(input, FileOutcome.Failed, workingError, null);
             // 复制前已经校验过一次；复制后再核对实际输出根，若竞态期间被换成源目录/上级，
-            // 清理刚创建的文件并失败，避免把产物留在源目录里。
+            // 通过创建的句柄清理刚创建的副本并失败，避免把产物留在源目录里或误删源文件。
             var postCopyProblem = PathIdentity.ValidateOutputIsolation(outputRoot, [input.SourcePath]);
             if (postCopyProblem is not null)
             {
-                TryDelete(workingPath);
+                TryDeleteCreated(ref workingHandle, workingPath!);
                 return new FileBatchResult(input, FileOutcome.Failed, "输出目录安全校验失败：" + postCopyProblem, null);
             }
-            // File.Copy 会保留源文件的只读属性；工作副本必须可写，否则后续处理器保存会失败。
-            var workingAttributes = File.GetAttributes(workingPath);
-            if ((workingAttributes & FileAttributes.ReadOnly) != 0)
-                File.SetAttributes(workingPath, workingAttributes & ~FileAttributes.ReadOnly);
+            if (OutputRootChanged(outputRoot, expectedOutput))
+            {
+                TryDeleteCreated(ref workingHandle, workingPath!);
+                return new FileBatchResult(input, FileOutcome.Failed, "输出目录在批次中被切换，已停止处理该文件", null);
+            }
+            // 新创建的文件天然可写（不继承源文件的只读属性），工作副本可直接交给处理器。
+            workingHandle?.Dispose();
+            workingHandle = null;
+            handedOff = true;
 
             context = new FileContext
             {
                 OriginalPath = input.SourcePath,
-                WorkingPath = workingPath,
-                OutputDirectory = Path.GetDirectoryName(workingPath)!,
+                WorkingPath = workingPath!,
+                OutputDirectory = Path.GetDirectoryName(workingPath!)!,
             };
 
             var done = 0;
@@ -116,6 +135,8 @@ public sealed class BatchPipelineExecutor
             foreach (var step in steps)
             {
                 if (token.IsCancellationRequested) break;
+                if (OutputRootChanged(outputRoot, expectedOutput))
+                    return new FileBatchResult(input, FileOutcome.Failed, "输出目录在批次中被切换，已停止处理该文件", context.WorkingPath);
 
                 var extension = Path.GetExtension(context.WorkingPath).ToLowerInvariant();
                 if (!step.Processor.SupportedExtensions.Contains(extension))      // 例：上一步已转成 PDF，本步只认 Word
@@ -139,6 +160,8 @@ public sealed class BatchPipelineExecutor
                 done++;
                 if (!string.IsNullOrEmpty(result.OutputFilePath) && File.Exists(result.OutputFilePath))
                 {
+                    if (OutputRootChanged(outputRoot, expectedOutput))
+                        return new FileBatchResult(input, FileOutcome.Failed, "输出目录在批次中被切换，已停止处理该文件", context.WorkingPath);
                     context.WorkingPath = result.OutputFilePath;                  // 上一步的产物交给下一步
                     workingPath = context.WorkingPath;
                 }
@@ -156,24 +179,116 @@ public sealed class BatchPipelineExecutor
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Log.Warning(ex, "处理文件异常：{File}", input.SourcePath);
-            var reason = ex is IOException ? "文件无法读取或被占用" : ex.Message;
+            var reason = ex is IOException
+                ? "处理文件时发生 I/O 错误（文件被占用、路径过长或磁盘空间不足）：" + ex.Message
+                : ex.Message;
             return new FileBatchResult(input, FileOutcome.Failed, reason, context?.WorkingPath ?? workingPath);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
-            return new FileBatchResult(input, FileOutcome.Cancelled, "已取消", context?.WorkingPath ?? workingPath);
+            if (token.IsCancellationRequested)
+                return new FileBatchResult(input, FileOutcome.Cancelled, "已取消", context?.WorkingPath ?? workingPath);
+            // 令牌没有取消，说明是处理器内部的中断，不能当作用户取消，也不能继续“成功”语义。
+            return new FileBatchResult(input, FileOutcome.Failed,
+                "处理被中断（批次未取消）：" + ex.Message, context?.WorkingPath ?? workingPath);
+        }
+        finally
+        {
+            if (!handedOff && createdPath)
+                TryDeleteCreated(ref workingHandle, workingPath);
+            workingHandle?.Dispose();
         }
     }
 
-    private static void TryDelete(string path)
+    private static bool OutputRootChanged(string outputRoot, ResolvedPath expected)
     {
+        if (!PathIdentity.TryResolveExisting(outputRoot, out var current, out _)) return true;
+        if (!string.Equals(current.PhysicalPath, expected.PhysicalPath, StringComparison.OrdinalIgnoreCase)) return true;
+        if (expected.Identity is { } expectedId && current.Identity is { } currentId && expectedId != currentId) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// 把源文件复制成输出目录下的新副本。返回 false 时 error 是给用户的原因。
+    /// 只创建新文件（CreateNew），不覆盖已有文件。
+    /// </summary>
+    private static bool CreateWorkingCopy(string sourcePath, string requestedPath, out string? workingPath, out SafeFileHandle? handle, out string error)
+    {
+        workingPath = null;
+        handle = null;
+        error = string.Empty;
         try
         {
-            if (File.Exists(path)) File.Delete(path);
+            using var source = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Directory.CreateDirectory(Path.GetDirectoryName(requestedPath)!);
+            var candidate = PathNormalizer.UniquePath(requestedPath);
+            for (var attempt = 0; attempt < 8; attempt++)
+            {
+                var created = PathIdentity.CreateNewFileForWrite(candidate, out var code, out _);
+                if (created is not null)
+                {
+                    try
+                    {
+                        PathIdentity.CopyStreamToHandle(source, created);
+                        workingPath = candidate;
+                        handle = created;
+                        return true;
+                    }
+                    catch
+                    {
+                        TryDeleteCreated(ref created, candidate);
+                        throw;
+                    }
+                }
+                if (code is not (PathIdentity.ErrorFileExists or PathIdentity.ErrorAlreadyExists))
+                {
+                    error = "无法创建输出副本（位置不可写或输出路径异常）：" + new System.ComponentModel.Win32Exception(code).Message + $"（Win32 错误 {code}）";
+                    return false;
+                }
+                // 另一个进程刚好抢先创建了这个名字：换下一个唯一名字，绝不覆盖。
+                candidate = NextCandidate(candidate);
+            }
+            error = "无法为输出副本找到不冲突的文件名";
+            return false;
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // 清理失败不掩盖安全校验失败本身
+            error = "无法读取源文件或写入输出副本（文件可能被占用、只读或磁盘空间不足）：" + ex.Message;
+            return false;
+        }
+    }
+
+    private static string NextCandidate(string path)
+    {
+        var directory = Path.GetDirectoryName(path)!;
+        var stem = Path.GetFileNameWithoutExtension(path);
+        var extension = Path.GetExtension(path);
+        for (var n = 2; ; n++)
+        {
+            var candidate = Path.Combine(directory, $"{stem}_{n}{extension}");
+            if (!File.Exists(candidate)) return candidate;
+        }
+    }
+
+    /// <summary>通过创建时得到的句柄把新副本标记为关闭即删除；无法确认时宁可保留副本，也不按路径去删可能已被重定向的文件。</summary>
+    private static void TryDeleteCreated(ref SafeFileHandle? handle, string? path)
+    {
+        if (handle is not null)
+        {
+            try
+            {
+                if (!PathIdentity.TryMarkForDeletion(handle))
+                    Log.Warning("无法标记清理输出副本（将保留该文件）：{File}", path);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "标记清理输出副本失败（将保留该文件）：{File}", path);
+            }
+            finally
+            {
+                handle.Dispose();
+                handle = null;
+            }
         }
     }
 }

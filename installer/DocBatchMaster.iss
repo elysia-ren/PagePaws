@@ -6,7 +6,7 @@
 ; 再用管理员授权静默安装运行时，之后继续安装本程序。
 
 #define MyAppName "稿纸猫"
-#define MyAppVersion "0.3.0"
+#define MyAppVersion "0.3.1"
 #define MyAppPublisher "PagePaws"
 #define MyAppExeName "PagePaws.exe"
 #define SourceDir "..\publish\app"
@@ -28,7 +28,7 @@
 #endif
 #define DotNetUrl3 "https://dotnetcli.azureedge.net/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
 #define DotNetUrl4 "https://dotnetcli.blob.core.windows.net/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
-#define DotNetUrl5 "https://github.com/elysia-ren/PagePaws/releases/download/v0.3.0/windowsdesktop-runtime-10.0.16-win-x64.exe"
+#define DotNetUrl5 "https://github.com/elysia-ren/PagePaws/releases/download/v0.3.1/windowsdesktop-runtime-10.0.16-win-x64.exe"
 
 [Setup]
 AppId={{D6B5A0F4-4F7E-4D0A-9C3B-2A1E5B7C9D10}

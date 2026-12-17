@@ -351,6 +351,127 @@ public sealed class OpenXmlExtractAndMetadataTests
     }
 
     [Fact]
+    public async Task CleanMetadata_RemovesCommentsInEveryStoryAndHandlesDeletedRevisions()
+    {
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "stories.docx");
+        OpenXmlTestDocs.Create(path, d =>
+        {
+            var main = d.MainDocumentPart!;
+            var body = main.Document!.Body!;
+            var paragraph = OpenXmlTestDocs.AddParagraph(d, "保留正文");
+            var run = paragraph.Elements<DocumentFormat.OpenXml.Wordprocessing.Run>().First();
+            run.Append(new DocumentFormat.OpenXml.Wordprocessing.CommentRangeStart { Id = "0" });
+            run.Append(new DocumentFormat.OpenXml.Wordprocessing.CommentReference { Id = "0" });
+            run.Append(new DocumentFormat.OpenXml.Wordprocessing.CommentRangeEnd { Id = "0" });
+            // 删除的文本应被丢弃，未修订的文字保留
+            body.Append(new DocumentFormat.OpenXml.Wordprocessing.Paragraph(
+                new DocumentFormat.OpenXml.Wordprocessing.Run(new DocumentFormat.OpenXml.Wordprocessing.Text("保留")),
+                new DocumentFormat.OpenXml.Wordprocessing.DeletedRun(
+                    new DocumentFormat.OpenXml.Wordprocessing.Run(new DocumentFormat.OpenXml.Wordprocessing.DeletedText("删掉的文字")))));
+
+            var headerPart = main.AddNewPart<HeaderPart>();
+            headerPart.Header = new DocumentFormat.OpenXml.Wordprocessing.Header(
+                new DocumentFormat.OpenXml.Wordprocessing.Paragraph(
+                    new DocumentFormat.OpenXml.Wordprocessing.Run(
+                        new DocumentFormat.OpenXml.Wordprocessing.CommentRangeStart { Id = "0" },
+                        new DocumentFormat.OpenXml.Wordprocessing.Text("页眉内容"),
+                        new DocumentFormat.OpenXml.Wordprocessing.CommentReference { Id = "0" },
+                        new DocumentFormat.OpenXml.Wordprocessing.CommentRangeEnd { Id = "0" })));
+            headerPart.Header.Save();
+
+            var commentsPart = main.AddNewPart<WordprocessingCommentsPart>();
+            commentsPart.Comments = new DocumentFormat.OpenXml.Wordprocessing.Comments(
+                new DocumentFormat.OpenXml.Wordprocessing.Comment(
+                    new DocumentFormat.OpenXml.Wordprocessing.Paragraph(
+                        new DocumentFormat.OpenXml.Wordprocessing.Run(
+                            new DocumentFormat.OpenXml.Wordprocessing.Text("批注"))))
+                { Id = "0", Author = "Reviewer" });
+            commentsPart.Comments.Save();
+        });
+
+        var result = await ((IFileProcessor)CleanProcessor).ExecuteAsync(
+            new CleanMetadataOptions
+            {
+                ClearCoreProperties = false,
+                ClearAppProperties = false,
+                RemoveCustomProperties = false,
+                RemoveComments = true,
+                RemoveRevisions = true,
+            }, Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        using var document = WordprocessingDocument.Open(path, false);
+        Assert.Null(document.MainDocumentPart!.WordprocessingCommentsPart);
+        var headerXml = document.MainDocumentPart.HeaderParts.Single().Header!.OuterXml;
+        // 页眉 XML 含 w14 的 commentsId/people 等命名空间声明，检查元素标签而不是裸子串
+        var header = document.MainDocumentPart.HeaderParts.Single().Header!;
+        Assert.Empty(header.Descendants<DocumentFormat.OpenXml.Wordprocessing.CommentReference>());
+        Assert.Empty(header.Descendants<DocumentFormat.OpenXml.Wordprocessing.CommentRangeStart>());
+        Assert.Empty(header.Descendants<DocumentFormat.OpenXml.Wordprocessing.CommentRangeEnd>());
+        Assert.Contains("页眉内容", headerXml);
+        var bodyXml = document.MainDocumentPart.Document!.Body!.OuterXml;
+        Assert.DoesNotContain("deleted", bodyXml, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("删掉的文字", bodyXml);
+        Assert.Contains("保留正文", bodyXml);
+        Assert.Contains("保留", bodyXml);
+    }
+
+    [Fact]
+    public async Task CleanMetadata_FailsExplicitlyOnParagraphMarkRevisionsInsteadOfWritingPartialResult()
+    {
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "para-mark-revision.docx");
+        OpenXmlTestDocs.Create(path, d =>
+        {
+            var body = d.MainDocumentPart!.Document!.Body!;
+            body.Append(new DocumentFormat.OpenXml.Wordprocessing.Paragraph(
+                new DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties(
+                    new DocumentFormat.OpenXml.Wordprocessing.RunProperties(
+                        new DocumentFormat.OpenXml.Wordprocessing.Deleted { Author = "Reviewer", Id = "1" })),
+                new DocumentFormat.OpenXml.Wordprocessing.Run(new DocumentFormat.OpenXml.Wordprocessing.Text("段落标记被删除"))));
+        });
+        var before = File.ReadAllBytes(path);
+
+        var result = await ((IFileProcessor)CleanProcessor).ExecuteAsync(
+            new CleanMetadataOptions
+            {
+                ClearCoreProperties = false,
+                ClearAppProperties = false,
+                RemoveCustomProperties = false,
+                RemoveRevisions = true,
+            }, Context(path), CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("段落标记", result.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task CleanMetadata_AcceptsInsertionsInARealWordProducedDocument()
+    {
+        using var folder = new TempFolder().Create();
+        var path = RepoFixtures.Copy("revisions.docx", folder.FullPath);
+        using (var document = WordprocessingDocument.Open(path, false))
+            Assert.NotEmpty(document.MainDocumentPart!.Document!.Body!.Descendants<DocumentFormat.OpenXml.Wordprocessing.InsertedRun>());
+
+        var result = await ((IFileProcessor)CleanProcessor).ExecuteAsync(
+            new CleanMetadataOptions
+            {
+                ClearCoreProperties = false,
+                ClearAppProperties = false,
+                RemoveCustomProperties = false,
+                RemoveRevisions = true,
+            }, Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        using var cleaned = WordprocessingDocument.Open(path, false);
+        var bodyXml = cleaned.MainDocumentPart!.Document!.Body!.OuterXml;
+        Assert.DoesNotContain("<w:ins ", bodyXml);
+        Assert.Contains("TRK_TOKEN 正文。", bodyXml);       // 插入内容被接受，正文不丢
+    }
+
+    [Fact]
     public async Task ExtractImages_ContentTypeAndMinSizeFiltersWork()
     {
         using var folder = new TempFolder().Create();
@@ -373,5 +494,44 @@ public sealed class OpenXmlExtractAndMetadataTests
         Assert.Contains("已提取 1 张图片", result.Message);
         var files = Directory.GetFiles(Path.Combine(folder.FullPath, "images_图片"));
         Assert.Single(files, f => !f.EndsWith(".csv", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ExtractImages_EachFilterWorksIndependently()
+    {
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "images.docx");
+        OpenXmlTestDocs.Create(path, d =>
+        {
+            OpenXmlTestDocs.AddParagraph(d, "正文");
+            var main = d.MainDocumentPart!;
+            var png = main.AddImagePart(ImagePartType.Png);
+            using (var stream = png.GetStream(FileMode.Create, FileAccess.Write)) stream.Write(PngBytes);      // 68 字节
+            var jpeg = main.AddImagePart(ImagePartType.Jpeg);
+            using (var stream = jpeg.GetStream(FileMode.Create, FileAccess.Write)) stream.Write(JpegBytes);     // 13 字节
+        });
+        var processor = (IFileProcessor)ExtractProcessor;
+
+        int CountImages(string message)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(message, @"已提取 (\d+) 张图片");
+            Assert.True(match.Success, message);
+            return int.Parse(match.Groups[1].Value);
+        }
+
+        var all = await processor.ExecuteAsync(new ExtractImagesOptions(), Context(path), CancellationToken.None);
+        Assert.Equal(2, CountImages(all.Message));
+
+        var pngOnly = await processor.ExecuteAsync(new ExtractImagesOptions { ContentTypeFilter = "png" }, Context(path), CancellationToken.None);
+        Assert.Equal(1, CountImages(pngOnly.Message));
+
+        var sizeOnly = await processor.ExecuteAsync(new ExtractImagesOptions { MinSizeBytes = JpegBytes.Length + 1 }, Context(path), CancellationToken.None);
+        Assert.Equal(1, CountImages(sizeOnly.Message));
+
+        var exactBoundary = await processor.ExecuteAsync(new ExtractImagesOptions { MinSizeBytes = PngBytes.Length }, Context(path), CancellationToken.None);
+        Assert.Equal(1, CountImages(exactBoundary.Message));
+
+        var none = await processor.ExecuteAsync(new ExtractImagesOptions { MinSizeBytes = PngBytes.Length + 1 }, Context(path), CancellationToken.None);
+        Assert.Contains("未找到图片", none.Message);
     }
 }

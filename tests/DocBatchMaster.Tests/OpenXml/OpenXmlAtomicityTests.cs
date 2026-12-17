@@ -124,6 +124,81 @@ public sealed class OpenXmlAtomicityTests
     }
 
     [Fact]
+    public void CancellationAfterTempFileIsSavedLeavesOriginalAndNoTempOrBaselineFiles()
+    {
+        using var folder = new TempFolder().Create();
+        var path = MakeDocx(folder);
+        var before = File.ReadAllBytes(path);
+        using var cts = new CancellationTokenSource();
+
+        Assert.Throws<OperationCanceledException>(() => OpenXmlSupport.Edit(
+            path,
+            document =>
+            {
+                document.MainDocumentPart!.Document!.Body!.Append(new Paragraph(new Run(new Text("partial"))));
+                return (ProcessResult.Ok("modified"), true);
+            },
+            OpenXmlValidationScope.MainDocument,
+            cts.Token,
+            _ => cts.Cancel()));
+
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.DoesNotContain(
+            Directory.EnumerateFiles(folder.FullPath),
+            f => f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || f.Contains(".baseline.", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void CancellationBeforeSaveLeavesOriginalAndNoTempOrBaselineFiles()
+    {
+        using var folder = new TempFolder().Create();
+        var path = MakeDocx(folder);
+        var before = File.ReadAllBytes(path);
+        using var cts = new CancellationTokenSource();
+
+        Assert.Throws<OperationCanceledException>(() => OpenXmlSupport.Edit(path, document =>
+        {
+            document.MainDocumentPart!.Document!.Body!.Append(new Paragraph(new Run(new Text("partial"))));
+            cts.Cancel();
+            return (ProcessResult.Ok("modified"), true);
+        }, OpenXmlValidationScope.MainDocument, cts.Token));
+
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.DoesNotContain(
+            Directory.EnumerateFiles(folder.FullPath),
+            f => f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || f.Contains(".baseline.", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ReadOnlyWorkingCopyFailsSafelyWithoutChangingTheFile()
+    {
+        using var folder = new TempFolder().Create();
+        var path = MakeDocx(folder);
+        File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
+        try
+        {
+            var before = File.ReadAllBytes(path);
+            var result = OpenXmlSupport.Edit(path, document =>
+            {
+                var body = document.MainDocumentPart!.Document!.Body!;
+                foreach (var text in body.Descendants<Text>())
+                    if (text.Text == "ALPHA_TOKEN") text.Text = "BETA_TOKEN";
+                return (ProcessResult.Ok("modified"), true);
+            }, OpenXmlValidationScope.MainDocument, CancellationToken.None);
+
+            // 目标文件只读时不能静默改掉用户属性：明确失败，原文件保持不变，也不留临时文件
+            Assert.False(result.IsSuccess);
+            Assert.Contains("原文件保持不变", result.Message);
+            Assert.Equal(before, File.ReadAllBytes(path));
+            Assert.DoesNotContain(Directory.EnumerateFiles(folder.FullPath), f => f.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
+        }
+    }
+
+    [Fact]
     public async Task RealWpsDocumentWithHistoricalDocumentAndStyleErrorsCanStillBeReplaced()
     {
         using var folder = new TempFolder().Create();

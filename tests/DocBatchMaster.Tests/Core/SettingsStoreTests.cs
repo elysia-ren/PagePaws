@@ -1,4 +1,5 @@
 using DocBatchMaster.Core.Settings;
+using System.Text;
 
 namespace DocBatchMaster.Tests.Core;
 
@@ -107,5 +108,72 @@ public sealed class SettingsStoreTests
         {
             Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
         }
+    }
+
+    [Fact]
+    public void 旧版无版本设置自动升级到当前版本且不丢字段()
+    {
+        var path = TempPath();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, """{"Engine":"Wps","OutputDirectory":"D:\\旧输出","WindowWidth":1000,"WindowHeight":700,"WindowMaximized":true}""");
+
+            var store = new SettingsStore(path);
+            var loaded = store.Load();
+
+            Assert.Equal(AppSettings.CurrentSchemaVersion, loaded.SchemaVersion);
+            Assert.Equal("Wps", loaded.Engine);
+            Assert.Equal(@"D:\旧输出", loaded.OutputDirectory);
+            Assert.True(loaded.WindowMaximized);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Fact]
+    public void 更高版本的未知字段保存后仍保留且不降级()
+    {
+        var path = TempPath();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, """{"schemaVersion":3,"engine":"Wps","futureFeature":{"a":1},"unknownText":"保留我"}""");
+            var store = new SettingsStore(path);
+            var loaded = store.Load();
+            loaded.Engine = "MicrosoftWord";
+
+            Assert.True(store.Save(loaded));
+            var json = File.ReadAllText(path);
+            using var parsed = System.Text.Json.JsonDocument.Parse(json);
+            var root = parsed.RootElement;
+
+            Assert.Equal(3, root.GetProperty("SchemaVersion").GetInt32());
+            Assert.Equal(1, root.GetProperty("futureFeature").GetProperty("a").GetInt32());
+            Assert.Equal("保留我", root.GetProperty("unknownText").GetString());
+            Assert.Equal("MicrosoftWord", root.GetProperty("Engine").GetString());
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Fact]
+    public void 损坏文件先备份再允许写回且备份内容与原文件一致()
+    {
+        var path = TempPath();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            const string broken = "{ 这不是 JSON";
+            File.WriteAllText(path, broken);
+            var store = new SettingsStore(path);
+            var loaded = store.Load();
+            loaded.Engine = "MicrosoftWord";
+
+            Assert.True(store.Save(loaded));
+            var backup = path + ".unreadable.bak";
+            Assert.True(File.Exists(backup));
+            Assert.Equal(broken, File.ReadAllText(backup));
+            Assert.Equal("MicrosoftWord", new SettingsStore(path).Load().Engine);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
     }
 }

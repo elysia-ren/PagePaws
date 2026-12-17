@@ -26,6 +26,66 @@ public static class PathIdentity
     private const uint FileFlagBackupSemantics = 0x02000000;
     private const uint VolumeNameDos = 0x00000000;
     private const int FileIdInfoClass = 18;
+    private const uint GenericWrite = 0x40000000;
+    private const uint DeleteAccess = 0x00010000;
+    private const uint FileShareRead = 0x00000001;
+    private const uint CreateNew = 1;
+    private const uint FileAttributeNormal = 0x00000080;
+    private const int FileDispositionInfoClass = 4;
+
+    public const int ErrorFileExists = 80;
+    public const int ErrorAlreadyExists = 183;
+
+    /// <summary>
+    /// 创建一个新的工作副本文件并返回带写/删除权限的句柄。句柄绑定的是实际创建的文件：
+    /// 之后即使输出目录被换成指向源目录的 Junction，通过句柄删除也绝不会碰到源文件。
+    /// </summary>
+    internal static SafeFileHandle? CreateNewFileForWrite(string path, out int errorCode, out string error)
+    {
+        errorCode = 0;
+        error = string.Empty;
+        var handle = CreateFileW(
+            path,
+            GenericWrite | DeleteAccess,
+            FileShareRead,
+            IntPtr.Zero,
+            CreateNew,
+            FileAttributeNormal,
+            IntPtr.Zero);
+        if (!handle.IsInvalid) return handle;
+        errorCode = Marshal.GetLastWin32Error();
+        error = new Win32Exception(errorCode).Message + $"（Win32 错误 {errorCode}）";
+        handle.Dispose();
+        return null;
+    }
+
+    /// <summary>把源流完整写入新建句柄并刷到磁盘；调用方负责关闭句柄（关闭时按标记删除）。</summary>
+    internal static void CopyStreamToHandle(Stream source, SafeFileHandle destination)
+    {
+        var buffer = new byte[81920];
+        long offset = 0;
+        while (true)
+        {
+            var read = source.Read(buffer, 0, buffer.Length);
+            if (read <= 0) break;
+            RandomAccess.Write(destination, buffer.AsSpan(0, read), offset);
+            offset += read;
+        }
+        if (!FlushFileBuffers(destination))
+            throw new IOException("写入输出副本后刷盘失败：" + new Win32Exception(Marshal.GetLastWin32Error()).Message);
+    }
+
+    /// <summary>把句柄对应的文件标记为“关闭时删除”。只作用于该句柄实际指向的文件，不受路径重定向影响。</summary>
+    internal static bool TryMarkForDeletion(SafeFileHandle handle)
+    {
+        if (handle.IsInvalid || handle.IsClosed) return false;
+        var info = new FileDispositionInfo { DeleteFile = 1 };
+        return SetFileInformationByHandle(
+            handle,
+            FileDispositionInfoClass,
+            ref info,
+            (uint)Marshal.SizeOf<FileDispositionInfo>());
+    }
 
     public static bool TryResolveExisting(string path, out ResolvedPath resolved, out string error)
     {
@@ -237,6 +297,22 @@ public static class PathIdentity
         public ulong FileIdLow;
         public ulong FileIdHigh;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileDispositionInfo
+    {
+        public byte DeleteFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool FlushFileBuffers(SafeFileHandle hFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetFileInformationByHandle(
+        SafeFileHandle hFile,
+        int fileInformationClass,
+        ref FileDispositionInfo lpFileInformation,
+        uint dwBufferSize);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeFileHandle CreateFileW(

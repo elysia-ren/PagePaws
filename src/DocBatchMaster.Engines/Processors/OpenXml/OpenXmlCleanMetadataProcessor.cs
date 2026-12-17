@@ -76,7 +76,12 @@ public sealed class OpenXmlCleanMetadataProcessor : FileProcessorBase<CleanMetad
                 changed += RemoveCommentsPart(document);
 
             if (options.RemoveRevisions)
-                changed += RemoveRevisionElements(document);
+            {
+                var revisions = RemoveRevisionElements(document);
+                if (revisions.Error is not null)
+                    return (ProcessResult.Fail(revisions.Error), false);
+                changed += revisions.Removed;
+            }
 
             return changed == 0
                 ? (ProcessResult.Ok("未发现可清理的隐私元数据，文件未改动", context.WorkingPath), false)
@@ -144,59 +149,163 @@ public sealed class OpenXmlCleanMetadataProcessor : FileProcessorBase<CleanMetad
     {
         var removed = 0;
         var main = document.MainDocumentPart;
-        if (main?.Document?.Body is { } body)
+        foreach (var root in StoryRoots(document))
         {
-            // 删除批注部件前先清掉正文里的批注引用/标记，否则会留下悬空引用
-            var references = body.Descendants()
+            // 删除批注部件前先清掉所有故事部件里的批注引用/标记，否则页眉/脚注等会留下悬空引用
+            var references = root.Descendants()
                 .Where(e => e is DocumentFormat.OpenXml.Wordprocessing.CommentReference
                     or DocumentFormat.OpenXml.Wordprocessing.CommentRangeStart
                     or DocumentFormat.OpenXml.Wordprocessing.CommentRangeEnd)
                 .ToList();
             foreach (var reference in references) reference.Remove();
         }
-        foreach (var part in main?.Parts.Where(p => p.OpenXmlPart is WordprocessingCommentsPart).Select(p => p.OpenXmlPart).ToList()
-                                   ?? new List<OpenXmlPart>())
+
+        // 现代 Word 的批注可能还带 commentsExtended / commentsIds / people / authors 等关联部件，
+        // 一并删除，避免留下指向已删批注的孤立关系。
+        static bool IsCommentRelated(OpenXmlPart part) => part is WordprocessingCommentsPart
+            or WordprocessingCommentsExPart or WordprocessingCommentsIdsPart
+            or WordprocessingPeoplePart or CommentAuthorsPart or WordCommentsExtensiblePart;
+
+        foreach (var (container, part) in new[] { (main as OpenXmlPartContainer, (IEnumerable<OpenXmlPart>?)main?.Parts.Select(p => p.OpenXmlPart)),
+                                                  (document as OpenXmlPartContainer, (IEnumerable<OpenXmlPart>?)document.Parts.Select(p => p.OpenXmlPart)) })
         {
-            main!.DeletePart(part);
-            removed++;
+            if (container is null || part is null) continue;
+            foreach (var candidate in part.Where(IsCommentRelated).ToList())
+            {
+                container.DeletePart(candidate);
+                removed++;
+            }
         }
         return removed;
     }
 
-    private static int RemoveRevisionElements(WordprocessingDocument document)
+    /// <summary>所有可能包含修订或批注锚点的故事根元素：正文、页眉、页脚、脚注、尾注。</summary>
+    private static IEnumerable<DocumentFormat.OpenXml.OpenXmlElement> StoryRoots(WordprocessingDocument document)
     {
-        var body = document.MainDocumentPart?.Document?.Body;
-        if (body is null) return 0;
-        var revisionElements = body.Descendants()
-            .Where(e => e is DocumentFormat.OpenXml.Wordprocessing.ParagraphPropertiesChange
-                or DocumentFormat.OpenXml.Wordprocessing.RunPropertiesChange
-                or DocumentFormat.OpenXml.Wordprocessing.InsertedRun
-                or DocumentFormat.OpenXml.Wordprocessing.DeletedRun
-                or DocumentFormat.OpenXml.Wordprocessing.MoveFromRun
-                or DocumentFormat.OpenXml.Wordprocessing.MoveToRun
-                or DocumentFormat.OpenXml.Wordprocessing.Inserted
-                or DocumentFormat.OpenXml.Wordprocessing.Deleted
-                or DocumentFormat.OpenXml.Wordprocessing.MoveFrom
-                or DocumentFormat.OpenXml.Wordprocessing.MoveTo)
-            .ToList();
-        var removed = 0;
-        foreach (var element in revisionElements)
+        var main = document.MainDocumentPart;
+        if (main is null) yield break;
+        if (main.Document?.Body is { } body) yield return body;
+        foreach (var header in main.HeaderParts)
+            if (header.Header is { } root) yield return root;
+        foreach (var footer in main.FooterParts)
+            if (footer.Footer is { } root) yield return root;
+        if (main.FootnotesPart?.Footnotes is { } footnotes) yield return footnotes;
+        if (main.EndnotesPart?.Endnotes is { } endnotes) yield return endnotes;
+    }
+
+    /// <summary>
+    /// 清除修订记录：接受插入与移入内容、丢弃删除与移出内容、移除格式变更记录。
+    /// 段落标记/表格单元格级修订在当前实现中无法安全接受，遇到时明确失败，绝不静默写出半成品。
+    /// </summary>
+    private static (int Removed, string? Error) RemoveRevisionElements(WordprocessingDocument document)
+    {
+        var roots = StoryRoots(document).ToList();
+        if (roots.Count == 0) return (0, null);
+
+        const string unsupported = "文档包含段落标记或表格单元格级修订，当前 OpenXML 清理无法安全处理；请在 Word/WPS 中接受或拒绝修订后再清理";
+        foreach (var root in roots)
         {
-            try
+            var hasParagraphMarkRevision = root.Descendants<DocumentFormat.OpenXml.Wordprocessing.ParagraphProperties>()
+                .Any(p => p.GetFirstChild<DocumentFormat.OpenXml.Wordprocessing.RunProperties>() is { } rp
+                          && rp.ChildElements.Any(c => c is DocumentFormat.OpenXml.Wordprocessing.Inserted
+                              or DocumentFormat.OpenXml.Wordprocessing.Deleted
+                              or DocumentFormat.OpenXml.Wordprocessing.MoveFrom
+                              or DocumentFormat.OpenXml.Wordprocessing.MoveTo));
+            var hasCellRevision = root.Descendants<DocumentFormat.OpenXml.Wordprocessing.TableCell>()
+                .Any(c => c.TableCellProperties is { } cp && cp.ChildElements.Any(e => e is DocumentFormat.OpenXml.Wordprocessing.CellDeletion
+                    or DocumentFormat.OpenXml.Wordprocessing.CellInsertion
+                    or DocumentFormat.OpenXml.Wordprocessing.CellMerge));
+            if (hasParagraphMarkRevision || hasCellRevision)
+                return (0, unsupported);
+        }
+
+        var removed = 0;
+        foreach (var root in roots)
+        {
+            // 整行修订：删除的行直接删行；插入的行接受并去掉标记
+            foreach (var row in root.Descendants<DocumentFormat.OpenXml.Wordprocessing.TableRow>().ToList())
             {
+                if (row.TableRowProperties is not { } trPr) continue;
+                if (trPr.ChildElements.Any(c => c is DocumentFormat.OpenXml.Wordprocessing.Deleted or DocumentFormat.OpenXml.Wordprocessing.MoveFrom))
+                {
+                    row.Remove();
+                    removed++;
+                    continue;
+                }
+                foreach (var marker in trPr.ChildElements.Where(c => c is DocumentFormat.OpenXml.Wordprocessing.Inserted or DocumentFormat.OpenXml.Wordprocessing.MoveTo).ToList())
+                {
+                    marker.Remove();
+                    removed++;
+                }
+            }
+
+            // 从文档末尾向前处理，嵌套的修订容器先处理内层
+            foreach (var element in root.Descendants().Reverse().ToList())
+            {
+                if (element.Parent is null) continue;
                 if (element is DocumentFormat.OpenXml.Wordprocessing.InsertedRun inserted)
                 {
-                    foreach (var child in inserted.ChildElements.ToList()) inserted.InsertBeforeSelf(child.CloneNode(true));
+                    foreach (var child in inserted.ChildElements.ToList())
+                    {
+                        inserted.InsertBeforeSelf(child.CloneNode(true));
+                    }
+                    inserted.Remove();
+                    removed++;
                 }
                 else if (element is DocumentFormat.OpenXml.Wordprocessing.MoveToRun movedTo)
                 {
-                    foreach (var child in movedTo.ChildElements.ToList()) movedTo.InsertBeforeSelf(child.CloneNode(true));
+                    foreach (var child in movedTo.ChildElements.ToList())
+                    {
+                        movedTo.InsertBeforeSelf(child.CloneNode(true));
+                    }
+                    movedTo.Remove();
+                    removed++;
                 }
-                element.Remove();
-                removed++;
+                else if (element is DocumentFormat.OpenXml.Wordprocessing.DeletedRun
+                    or DocumentFormat.OpenXml.Wordprocessing.MoveFromRun
+                    or DocumentFormat.OpenXml.Wordprocessing.DeletedText
+                    or DocumentFormat.OpenXml.Wordprocessing.DeletedFieldCode)
+                {
+                    element.Remove();
+                    removed++;
+                }
+                else if (IsChangeRecord(element))
+                {
+                    element.Remove();
+                    removed++;
+                }
+                else if (element is DocumentFormat.OpenXml.Wordprocessing.MoveFromRangeStart
+                    or DocumentFormat.OpenXml.Wordprocessing.MoveFromRangeEnd
+                    or DocumentFormat.OpenXml.Wordprocessing.MoveToRangeStart
+                    or DocumentFormat.OpenXml.Wordprocessing.MoveToRangeEnd)
+                {
+                    element.Remove();
+                    removed++;
+                }
             }
-            catch (InvalidOperationException) { }
+
+            // 仍残留不认识的段落/行级修订标记：明确失败，而不是写出残留修订的半成品
+            if (root.Descendants().Any(e => e is DocumentFormat.OpenXml.Wordprocessing.Inserted
+                    or DocumentFormat.OpenXml.Wordprocessing.Deleted
+                    or DocumentFormat.OpenXml.Wordprocessing.MoveFrom
+                    or DocumentFormat.OpenXml.Wordprocessing.MoveTo))
+            {
+                return (0, unsupported);
+            }
         }
-        return removed;
+        return (removed, null);
     }
+
+    private static bool IsChangeRecord(DocumentFormat.OpenXml.OpenXmlElement element)
+        => element is DocumentFormat.OpenXml.Wordprocessing.ParagraphPropertiesChange
+            or DocumentFormat.OpenXml.Wordprocessing.RunPropertiesChange
+            or DocumentFormat.OpenXml.Wordprocessing.ParagraphMarkRunPropertiesChange
+            or DocumentFormat.OpenXml.Wordprocessing.SectionPropertiesChange
+            or DocumentFormat.OpenXml.Wordprocessing.TablePropertiesChange
+            or DocumentFormat.OpenXml.Wordprocessing.TableCellPropertiesChange
+            or DocumentFormat.OpenXml.Wordprocessing.TableRowPropertiesChange
+            or DocumentFormat.OpenXml.Wordprocessing.TableGridChange
+            or DocumentFormat.OpenXml.Wordprocessing.NumberingChange
+            or DocumentFormat.OpenXml.Wordprocessing.TablePropertyExceptionsChange;
+
 }

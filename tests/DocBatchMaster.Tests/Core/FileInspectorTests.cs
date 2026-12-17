@@ -20,14 +20,24 @@ public sealed class FileInspectorTests
     {
         using var folder = new TempFolder().Create();
         var docx = Path.Combine(folder.FullPath, "a.docx");
-        using (var archive = ZipFile.Open(docx, ZipArchiveMode.Create))
-        {
-            var entry = archive.CreateEntry("[Content_Types].xml");
-            using var writer = new StreamWriter(entry.Open());
-            writer.Write("<Types/>");
-        }
+        OpenXmlTestDocs.Create(docx, d => OpenXmlTestDocs.AddParagraph(d, "正文"));
 
         Assert.Equal(FileHealth.Ok, FileInspector.Inspect(docx));
+    }
+
+    [Fact]
+    public void TreatsAPackageWithoutMainDocumentPartAsCorrupt()
+    {
+        using var folder = new TempFolder().Create();
+        var docx = Path.Combine(folder.FullPath, "only-types.docx");
+        using (var archive = ZipFile.Open(docx, ZipArchiveMode.Create))
+        {
+            using (var writer = new StreamWriter(archive.CreateEntry("[Content_Types].xml").Open()))
+                writer.Write("<Types/>");
+            archive.CreateEntry("word/document.xml");    // 只有条目名，没有关系和正文主部件
+        }
+
+        Assert.Equal(FileHealth.Corrupt, FileInspector.Inspect(docx));
     }
 
     [Fact]

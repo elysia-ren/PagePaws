@@ -64,6 +64,54 @@ public sealed class OpenXmlReplaceTests
     }
 
     [Fact]
+    public async Task DoesNotMatchAcrossTabOrBreakNodes()
+    {
+        using var folder = new TempFolder().Create();
+        var path = TempDocx(folder);
+        OpenXmlTestDocs.Create(path, d =>
+        {
+            var body = d.MainDocumentPart!.Document!.Body!;
+            body.Append(new Paragraph(
+                new Run(new Text("AL")),
+                new Run(new TabChar()),
+                new Run(new Text("PHA"))));
+            body.Append(new Paragraph(
+                new Run(new Text("AL")),
+                new Run(new Break()),
+                new Run(new Text("PHA"))));
+            // 同一段里制表符两侧仍是两个独立段落：只替换真正的连续 token
+            body.Append(new Paragraph(new Run(new Text("OK")), new Run(new Text("AY"))));
+        });
+        var before = File.ReadAllBytes(path);
+
+        var result = await Run(path, "ALPHA", "BETA");
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Contains("未找到", result.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+        using var document = WordprocessingDocument.Open(path, false);
+        var paragraphs = document.MainDocumentPart!.Document!.Body!.Elements<Paragraph>().ToList();
+        Assert.Single(paragraphs[0].Descendants<TabChar>());
+        Assert.Single(paragraphs[1].Descendants<Break>());
+        Assert.Equal("ALPHA", paragraphs[0].InnerText);
+    }
+
+    [Fact]
+    public async Task RejectsControlCharactersInReplacementText()
+    {
+        using var folder = new TempFolder().Create();
+        var path = TempDocx(folder);
+        OpenXmlTestDocs.Create(path, d => OpenXmlTestDocs.AddParagraph(d, "ALPHA"));
+        var before = File.ReadAllBytes(path);
+
+        var result = await Run(path, "ALPHA", "A\tB");
+
+        Assert.True(result.IsSuccess, result.Message);
+        Assert.Contains("未找到", result.Message);
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
     public async Task ReplacesTextSplitAcrossThreeRunsAndKeepsSuffixInLastRun()
     {
         using var folder = new TempFolder().Create();

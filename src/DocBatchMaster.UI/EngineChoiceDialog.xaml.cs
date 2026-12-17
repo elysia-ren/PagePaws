@@ -23,4 +23,10 @@ public partial class EngineChoiceDialog : Window
         SelectedPreference = "Wps";
         DialogResult = true;
     }
+
+    private void OnCancel(object sender, RoutedEventArgs e)
+    {
+        SelectedPreference = null;
+        DialogResult = false;
+    }
 }

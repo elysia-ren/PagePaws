@@ -1,10 +1,16 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace DocBatchMaster.Core.Settings;
 
 /// <summary>界面设置。保存在 <c>%LocalAppData%\PagePaws\settings.json</c>，改动后自动写回，重启仍在。</summary>
 public sealed class AppSettings
 {
-    /// <summary>设置文件结构版本；缺省为 1（旧版），用于后续字段迁移。</summary>
-    public int SchemaVersion { get; set; } = 1;
+    /// <summary>当前设置文件结构版本。</summary>
+    public const int CurrentSchemaVersion = 2;
+
+    /// <summary>设置文件结构版本；旧版文件没有该字段，读取时按 v1 迁移到当前版本。</summary>
+    public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
     /// <summary>引擎偏好：Auto / MicrosoftWord / Wps。</summary>
     public string Engine { get; set; } = "Auto";
@@ -18,6 +24,7 @@ public sealed class AppSettings
 
     public bool WindowMaximized { get; set; }
 
-    /// <summary>是否记录处理诊断信息（仅本地日志）。</summary>
-    public bool KeepDiagnosticLogs { get; set; } = true;
+    /// <summary>读取旧版/未知字段时保留的原始 JSON 扩展数据；本版本不解释它们，但写回时不丢失。</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }

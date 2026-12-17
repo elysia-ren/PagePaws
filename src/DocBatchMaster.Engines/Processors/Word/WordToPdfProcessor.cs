@@ -9,6 +9,9 @@ namespace DocBatchMaster.Engines.Processors.DocEngine;
 /// <summary>批量转 PDF 的参数。没有可选项，但仍是独立类型，界面按类型给它一个空模板。</summary>
 public sealed class ToPdfOptions
 {
+    public static IReadOnlyList<string> BookmarkLabels { get; } = ["无", "标题", "Word书签"];
+    public static IReadOnlyList<string> OptimizeLabels { get; } = ["打印", "屏幕"];
+
     /// <summary>导出页面范围：0=全部，1=起始页到结束页（1 起）。</summary>
     public string PageRange { get; set; } = "全部";
 
@@ -45,6 +48,10 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
     {
         if (!TryParseRange(options.PageRange, out var fromPage, out var toPage, out var rangeError))
             return Task.FromResult(ProcessResult.Fail(rangeError));
+        if (options.Bookmarks?.Trim() is not (null or "" or "无" or "标题" or "Heading" or "headings" or "Word书签" or "Word 书签" or "Word" or "word"))
+            return Task.FromResult(ProcessResult.Fail("PDF 书签应为“无”“标题”或“Word书签”"));
+        if (options.OptimizeFor?.Trim() is not (null or "" or "打印" or "屏幕" or "Screen" or "screen"))
+            return Task.FromResult(ProcessResult.Fail("PDF 优化目标应为“打印”或“屏幕”"));
         if (EngineFilePreflight.Check(context.WorkingPath) is { } problem)
             return Task.FromResult(problem);
 

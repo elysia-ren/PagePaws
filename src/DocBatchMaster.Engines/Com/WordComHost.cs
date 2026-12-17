@@ -44,6 +44,7 @@ public sealed class WordComHost : IDisposable
     private readonly TimeSpan _operationTimeout;
     private Thread? _worker;
     private List<OwnedProcess> _owned = new();
+    private readonly object _ownedGate = new();
     private int _operationsOnEngine;
     private Exception? _fatal;
     private volatile bool _disposed;
@@ -66,7 +67,7 @@ public sealed class WordComHost : IDisposable
     {
         get
         {
-            try { return _owned.Select(p => p.Id).ToList(); }
+            try { lock (_ownedGate) return _owned.Select(p => p.Id).ToList(); }
             catch (Exception) { return Array.Empty<int>(); }
         }
     }
@@ -100,36 +101,34 @@ public sealed class WordComHost : IDisposable
         }
 
         var item = new WorkItem(Invoke, ex => tcs.TrySetException(ex), () => tcs.TrySetCanceled(token), token);
-        if (_disposed)
+        lock (_gate)
         {
-            item.Fail(new ObjectDisposedException(nameof(WordComHost)));
-            return tcs.Task;
+            if (_disposed)
+            {
+                item.Fail(new ObjectDisposedException(nameof(WordComHost)));
+                return tcs.Task;
+            }
+            try
+            {
+                _queue.Add(item);
+                if (_worker == null)
+                {
+                    _worker = new Thread(StaLoop) { IsBackground = true, Name = "DocEngineStaWorker" };
+                    _worker.SetApartmentState(ApartmentState.STA);
+                    _worker.Start();
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+                item.Fail(new ObjectDisposedException(nameof(WordComHost)));
+            }
         }
-        try { _queue.Add(item); }
-        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
-        {
-            item.Fail(new ObjectDisposedException(nameof(WordComHost)));    // 和 Dispose 同时发生了
-            return tcs.Task;
-        }
-
-        EnsureWorker();
         return tcs.Task;
     }
 
     /// <summary>确保引擎已经启动，并返回引擎信息。引擎起不来时以 <see cref="EngineUnavailableException"/> 返回，不会挂起。</summary>
     public Task<EngineInfo> GetEngineInfoAsync(CancellationToken token = default)
         => RunAsync((_, _) => Engine ?? throw new InvalidOperationException("引擎尚未就绪"), token);
-
-    private void EnsureWorker()
-    {
-        lock (_gate)
-        {
-            if (_worker != null || _disposed) return;
-            _worker = new Thread(StaLoop) { IsBackground = true, Name = "DocEngineStaWorker" };
-            _worker.SetApartmentState(ApartmentState.STA);
-            _worker.Start();
-        }
-    }
 
     private sealed record WorkItem(
         Action<Word.Application> Invoke,
@@ -209,7 +208,7 @@ public sealed class WordComHost : IDisposable
         var finished = 0;
         using var watchdog = new Timer(_ =>
         {
-            if (Interlocked.Exchange(ref finished, 1) == 0) KillAll(owned);
+            if (Interlocked.Exchange(ref finished, 1) == 0) { lock (_ownedGate) { if (owned.Count > 0) KillAll(owned); } }
         }, null, _operationTimeout, Timeout.InfiniteTimeSpan);
 
         using var onCancel = item.Token.Register(() =>
@@ -265,7 +264,7 @@ public sealed class WordComHost : IDisposable
             try { KillAll(owned); }
             catch (Exception) { /* 清理尽力而为 */ }
             foreach (var process in owned) process.Dispose();
-            _owned = new();
+            lock (_ownedGate) _owned = new();
             throw new EngineUnavailableException($"无法初始化文档引擎：{ex.Message}", ex);
         }
 
@@ -299,6 +298,7 @@ public sealed class WordComHost : IDisposable
             try { app.Quit(Word.WdSaveOptions.wdDoNotSaveChanges); }
             catch (Exception) { /* 引擎已经不在了 */ }
         }
+        lock (_ownedGate) _owned.RemoveAll(p => owned.Contains(p));
         if (app != null)
         {
             try { Marshal.FinalReleaseComObject(app); }
@@ -318,7 +318,7 @@ public sealed class WordComHost : IDisposable
         }
         KillAll(owned);
         foreach (var process in owned) process.Dispose();
-        _owned = new();
+        lock (_ownedGate) _owned = new();
     }
 
     private static void KillAll(IReadOnlyList<OwnedProcess> owned)
@@ -437,7 +437,12 @@ public sealed class WordComHost : IDisposable
         }
 
         // 正常关闭在 3 秒内完成。万一还卡着，直接结束引擎进程，保证关掉窗口后不留残留。
-        if (!worker.Join(ExitGrace + TimeSpan.FromSeconds(2))) KillAll(_owned);
+        if (!worker.Join(ExitGrace + TimeSpan.FromSeconds(2)))
+        {
+            List<OwnedProcess> owned;
+            lock (_ownedGate) owned = _owned.ToList();
+            KillAll(owned);
+        }
     }
 
     /// <summary>我们通过 COM 激活出来的引擎进程。</summary>

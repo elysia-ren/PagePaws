@@ -20,9 +20,11 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Button Grid.Column="0" Content="Microsoft Office" Height="42" Margin="0,0,6,0"
-                    HorizontalAlignment="Stretch" Click="OnMicrosoftOffice" IsDefault="True" />
+                    HorizontalAlignment="Stretch" Click="OnMicrosoftOffice" />
             <Button Grid.Column="1" Content="WPS" Height="42" Margin="6,0,0,0"
                     HorizontalAlignment="Stretch" Click="OnWps" />
         </Grid>
+        <Button Content="取消" Height="34" Margin="0,10,0,0" HorizontalAlignment="Right" MinWidth="90"
+                IsCancel="True" Click="OnCancel" />
     </StackPanel>
 </Window>

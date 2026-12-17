@@ -97,6 +97,8 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
         if (!options.SearchBody && !options.SearchHeadersFooters && !options.SearchNotes
             && !options.SearchComments && !options.SearchShapes)
             return Task.FromResult(ProcessResult.Fail("至少选择一个查找范围"));
+        if (!double.IsFinite(options.FormatFontSize) || options.FormatFontSize < 0)
+            return Task.FromResult(ProcessResult.Fail("格式条件中的字号必须是非负数（0 表示不限）"));
 
         if (EngineFilePreflight.Check(context.WorkingPath) is { } problem)
             return Task.FromResult(problem);
@@ -180,6 +182,7 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
                 try { trackRevisions = doc.TrackRevisions; } catch (COMException) { /* 读不到不影响替换 */ }
 
                 var replaced = 0;
+                _unknownCount = false;
 
                 // 1) 所有文字故事：正文、脚注、尾注、批注、页眉页脚、文本框（用 foreach + NextStoryRange 串联）
                 var stories = rcws.Use(doc.StoryRanges);
@@ -230,7 +233,8 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
                 doc.Save();
 
                 var note = trackRevisions ? "（文档处于修订模式，替换会记录为修订）" : string.Empty;
-                return ProcessResult.Ok($"已替换 {replaced} 处" + note, context.WorkingPath);
+                var countText = _unknownCount ? "替换完成（部分规则命中次数未能统计）" : $"已替换 {replaced} 处";
+                return ProcessResult.Ok(countText + note, context.WorkingPath);
             }
             finally
             {
@@ -273,13 +277,16 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
 
     private static int ReplaceIn(ComScope rcws, Word.Range range, ReplaceOptions options, FindRule rule, CancellationToken token)
     {
-        // 先只读统计命中次数，再用原有 wdReplaceAll 一次替换：替换行为与旧版完全一致，
-        // 计数失败也不会改变替换逻辑（计数为 0 时仍按替换结果报告）。
-        var count = CountMatches(rcws, range, options, rule, token);
         var find = rcws.Use(range.Find);
         ResetFind(rcws, find, options, rule);
+        // 先只读统计命中次数，再用原有 wdReplaceAll 一次替换：替换行为与旧版完全一致。
+        // 探测在通配符/格式条件下也尝试执行；探测失败时仍按原逻辑替换，但报告会说明次数未知。
+        var count = CountMatches(rcws, range, options, rule, token);
         var replaced = find.Execute(Replace: Word.WdReplace.wdReplaceAll);
-        return replaced ? Math.Max(1, count) : 0;
+        if (!replaced) return 0;
+        if (count >= 0) return Math.Max(1, count);
+        _unknownCount = true;
+        return 1;
     }
 
     private static int CountMatches(ComScope rcws, Word.Range range, ReplaceOptions options, FindRule rule, CancellationToken token)
@@ -299,19 +306,19 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
                 count++;
                 var next = probe.End;
                 if (next >= originalEnd) break;
-                var previousStart = probe.Start;
                 probe.SetRange(next, originalEnd);
-                if (probe.Start < previousStart) break;
-                if (count > 1_000_000) break;
+                if (count > 1_000_000) return -1;
             }
         }
         catch (COMException)
         {
-            // WPS 对部分高级 Find 支持有限：计数失败返回 0，由下面的实际替换决定成败并抛出明确错误
-            return 0;
+            // WPS 对部分高级 Find 支持有限：计数失败返回 -1（次数未知），由实际替换决定成败
+            return -1;
         }
         return count;
     }
+
+    [ThreadStatic] private static bool _unknownCount;
 
     /// <summary>引擎会在同一个实例里跨文档保留上一次 Find 的开关，所以每一项都要显式写死。</summary>
     private static void ResetFind(ComScope rcws, Word.Find find, ReplaceOptions options, FindRule rule)

@@ -265,6 +265,19 @@ public sealed class BatchPipelineExecutorTests
     }
 
     [Fact]
+    public async Task IoExceptionInsideAStepKeepsOriginalReasonInsteadOfClaimingOnlyBusy()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        var failing = new FakeProcessor("t.disk", _ => throw new IOException("磁盘空间不足"));
+
+        var result = Assert.Single((await Run(folder, [Step(failing)])).Results);
+
+        Assert.Equal(FileOutcome.Failed, result.Outcome);
+        Assert.Contains("磁盘空间不足", result.Message);
+    }
+
+    [Fact]
     public async Task ALockedSourceFailsAloneAndTheBatchCarriesOn()
     {
         using var folder = new TempFolder().Create();
@@ -335,6 +348,64 @@ public sealed class BatchPipelineExecutorTests
         Assert.True(summary.WasCancelled);
         Assert.Equal(2, summary.CountOf(FileOutcome.Cancelled));
         Assert.Equal(0, summary.CountOf(FileOutcome.Failed));
+    }
+
+    [Fact]
+    public async Task AnInternalCancellationWithoutUserCancellationIsReportedAsFailureNotSuccess()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        folder.File("b.docx");
+        var internalCancel = new FakeProcessor("t.internal", _ => throw new OperationCanceledException("内部超时"));
+
+        var summary = await Run(folder, [Step(internalCancel)]);
+
+        Assert.False(summary.WasCancelled);
+        Assert.Equal(2, summary.CountOf(FileOutcome.Failed));
+        Assert.Equal(0, summary.CountOf(FileOutcome.Cancelled));
+        Assert.All(summary.Results, r => Assert.Contains("处理被中断", r.Message));
+    }
+
+    [Fact]
+    public async Task AFileThatFailsMidBatchDoesNotStopTheRemainingFiles()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        folder.File("b.docx");
+        folder.File("c.docx");
+        var calls = 0;
+        var sometimesFails = new FakeProcessor("t.sometimes", _ =>
+            ++calls == 2 ? throw new InvalidOperationException("第二个文件坏了") : ProcessResult.Ok("done"));
+
+        var summary = await Run(folder, [Step(sometimesFails)]);
+
+        Assert.Equal(3, summary.Results.Count);
+        Assert.Equal(1, summary.CountOf(FileOutcome.Failed));
+        Assert.Equal(2, summary.CountOf(FileOutcome.Success));
+    }
+
+    [Fact]
+    public async Task MidBatchCancellationMarksRemainingFilesCancelledAndIsReported()
+    {
+        using var folder = new TempFolder().Create();
+        folder.File("a.docx");
+        folder.File("b.docx");
+        folder.File("c.docx");
+        using var cts = new CancellationTokenSource();
+        var calls = 0;
+        var cancellable = new FakeProcessor("t.cancel", _ =>
+        {
+            if (++calls == 1) cts.Cancel();    // 第一个文件处理中取消
+            return ProcessResult.Ok("done");
+        });
+
+        var summary = await Run(folder, [Step(cancellable)], token: cts.Token);
+
+        Assert.True(summary.WasCancelled);
+        // 第一个文件处理中取消：它的步骤虽已返回，但批次结束时不再记为成功；后面两个文件根本不会交给处理器。
+        Assert.Equal(3, summary.CountOf(FileOutcome.Cancelled));
+        Assert.Equal(0, summary.CountOf(FileOutcome.Success));
+        Assert.Equal(1, calls);
     }
 
     // ---- 进度 ----

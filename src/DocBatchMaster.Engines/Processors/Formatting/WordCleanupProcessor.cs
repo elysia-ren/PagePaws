@@ -158,6 +158,10 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
                     // 把空段并入前一段（前一段的内容不动）。
                     var previous = rcws.Use(paragraphs[i - 1]);
                     var previousRange = rcws.Use(previous.Range);
+                    // 只允许并入“没有被过滤/排除”的安全前一段：否则会把空段并在标题或含分节符/图片的前一段上，
+                    // 改动被用户明确排除的段落结构。若前一段不满足条件，保留末尾空段（Word 必须保留最后一个段落标记）。
+                    if (!MatchesFilter(previous, previousRange, rcws, options, styleName)) continue;
+                    if (!IsSafeForTrailingMerge(previousRange, rcws)) continue;
                     if (InTable(previousRange)) continue;
                     var joinStart = previousRange.End - 1;
                     if (joinStart < previousRange.Start) continue;
@@ -278,6 +282,24 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
     {
         try { return rcws.Use(range.ShapeRange).Count > 0; }
         catch (COMException) { return true; }    // 查不到形状时宁可不动
+    }
+
+    /// <summary>末尾空段并入前一段前，确认前一段没有分节符/分页/图片/形状/域等不能随意合并的内容。</summary>
+    private static bool IsSafeForTrailingMerge(Word.Range range, ComScope rcws)
+    {
+        try
+        {
+            var text = range.Text ?? string.Empty;
+            if (text.IndexOfAny(['\f', '\x0c', '\x01', '\x13', '\x14', '\x15']) >= 0) return false;
+            if (rcws.Use(range.Fields).Count > 0) return false;
+            if (rcws.Use(range.InlineShapes).Count > 0) return false;
+            if (HasFloatingShapes(rcws, range)) return false;
+            return true;
+        }
+        catch (COMException)
+        {
+            return false;
+        }
     }
 
     private static bool InTable(Word.Range range)

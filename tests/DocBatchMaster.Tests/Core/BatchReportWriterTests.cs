@@ -69,6 +69,27 @@ public sealed class BatchReportWriterTests
     }
 
     [Fact]
+    public void ConcurrentWritesInTheSameSecondCreateDistinctCompleteReports()
+    {
+        using var folder = new TempFolder().Create();
+        var timestamp = new DateTime(2026, 12, 15, 10, 20, 30);
+        var results = Enumerable.Range(0, 8)
+            .Select(i => Result($"source-{i}.docx", $"out-{i}.docx", FileOutcome.Success, $"完成 {i} 步"))
+            .ToArray();
+
+        var paths = new System.Collections.Concurrent.ConcurrentBag<string>();
+        Parallel.For(0, 16, _ => paths.Add(BatchReportWriter.Write(folder.FullPath, results, timestamp)));
+
+        Assert.Equal(16, paths.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        foreach (var path in paths)
+        {
+            var text = File.ReadAllText(path, Encoding.UTF8);
+            Assert.Contains("source-7.docx", text);
+            Assert.Equal(9, text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).Length);    // 表头 + 8 行
+        }
+    }
+
+    [Fact]
     public void NeutralizesSpreadsheetFormulaInjectionInTextFields()
     {
         using var folder = new TempFolder().Create();

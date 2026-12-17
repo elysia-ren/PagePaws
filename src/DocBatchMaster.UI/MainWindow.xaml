@@ -91,7 +91,7 @@
 
                     <StackPanel Grid.Row="6">
                         <Button Style="{StaticResource SidebarActionButton}" Command="{Binding ExportDiagnosticsCommand}"
-                                Margin="0,0,0,5" ToolTip="导出本地诊断信息（不含文档内容，不自动上传）"
+                                Margin="0,0,0,5" ToolTip="导出本地诊断信息（不含文档内容，不自动上传；日志片段可能含本机路径和文件名，分享前请检查）"
                                 AutomationProperties.Name="导出诊断信息">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock Text="⤓" FontSize="17" Width="28" HorizontalAlignment="Center" />

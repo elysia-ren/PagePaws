@@ -346,4 +346,17 @@ public sealed class EngineHostTests
             EngineHostClient.CancelSettleTimeout = previousTimeout;
         }
     }
+
+    [Fact]
+    public async Task Client_EngineInfoCancellationLeavesNoPendingRequest()
+    {
+        using var client = new EngineHostClient(HostX64);
+        await client.GetEngineInfoAsync();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetEngineInfoAsync(cts.Token));
+
+        Assert.Equal(0, client.PendingRequestCount);
+    }
 }

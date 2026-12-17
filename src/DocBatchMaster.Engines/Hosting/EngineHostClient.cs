@@ -220,7 +220,17 @@ public sealed class EngineHostClient : IDisposable
         }
 
         using var registration = token.Register(() => tcs.TrySetCanceled(token));
-        var response = await tcs.Task.ConfigureAwait(false);
+        EngineHostResponse response;
+        try
+        {
+            response = await tcs.Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 宿主可能一直不响应：取消后主动移除等待项，不让它滞留在字典里。
+            RemovePending(requestId);
+            throw;
+        }
         return response.Type switch
         {
             "engine_info" => response,

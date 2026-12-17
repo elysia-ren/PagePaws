@@ -595,6 +595,13 @@ public partial class MainWindowViewModel : ObservableObject
             if (dialog.ShowDialog() != true) return;
             var directory = Path.GetDirectoryName(dialog.FileName);
             if (string.IsNullOrEmpty(directory)) return;
+            // 用户可见的提醒：诊断文件里的日志片段可能含本机路径和文件名。
+            if (MessageBox.Show(
+                    "诊断信息只保存在本机、不会自动上传。\n\n其中的日志片段可能包含本机文件路径、文件名或异常信息，分享给他人前请先检查并删除敏感内容。\n\n继续导出？",
+                    "导出诊断信息",
+                    MessageBoxButton.OKCancel,
+                    MessageBoxImage.Information) != MessageBoxResult.OK)
+                return;
             var probe = EngineProbe.Detect();
             reportDirectory = Path.Combine(Path.GetTempPath(), "PagePaws-Diag-" + Guid.NewGuid().ToString("N"));
             var settings = _settingsStore.Current;

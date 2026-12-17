@@ -87,6 +87,37 @@ public static class PathIdentity
             (uint)Marshal.SizeOf<FileDispositionInfo>());
     }
 
+    /// <summary>
+    /// 从句柄解析文件的真实物理路径与身份。句柄必须已经指向实际文件（创建或打开成功），
+    /// 这样即使路径中的某个目录是 Junction，得到的也是最终目标位置，而不是字符串路径。
+    /// </summary>
+    internal static bool TryResolveHandle(SafeFileHandle handle, string requestedPath, out ResolvedPath resolved, out string error)
+    {
+        resolved = null!;
+        error = string.Empty;
+        if (handle.IsInvalid || handle.IsClosed)
+        {
+            error = "文件句柄无效";
+            return false;
+        }
+
+        var physical = GetFinalPath(handle, requestedPath, out error);
+        if (physical is null) return false;
+
+        PathFileIdentity? identity = null;
+        if (GetFileInformationByHandleEx(
+                handle.DangerousGetHandle(),
+                FileIdInfoClass,
+                out FileIdInfo info,
+                (uint)Marshal.SizeOf<FileIdInfo>()))
+        {
+            identity = new PathFileIdentity(info.VolumeSerialNumber, info.FileIdLow, info.FileIdHigh);
+        }
+
+        resolved = new ResolvedPath(requestedPath, physical, identity);
+        return true;
+    }
+
     public static bool TryResolveExisting(string path, out ResolvedPath resolved, out string error)
     {
         resolved = null!;

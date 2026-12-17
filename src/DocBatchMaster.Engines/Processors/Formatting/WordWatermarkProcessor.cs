@@ -74,6 +74,8 @@ public sealed class WordWatermarkProcessor(WordComHost host) : FileProcessorBase
         if (!options.DeleteExisting && options.ImageWidthPercent is <= 0 or > 200) return Task.FromResult(ProcessResult.Fail("图片水印宽度百分比应在 1–200 之间"));
         if (options.TransparencyPercent is < 0 or > 100) return Task.FromResult(ProcessResult.Fail("水印透明度应在 0–100 之间"));
         var scope = options.PageScope?.Trim() ?? "全部页";
+        if (!double.IsFinite(options.Rotation))
+            return Task.FromResult(ProcessResult.Fail("水印旋转角度无效"));
         if (scope is not ("全部页" or "仅首页" or "仅偶数页" or "仅奇偶页" or "仅指定节"))
             return Task.FromResult(ProcessResult.Fail("水印页面范围应为“全部页”“仅首页”“仅偶数页”“仅奇偶页”或“仅指定节”"));
         if (scope == "仅指定节" && options.SectionIndex < 1)

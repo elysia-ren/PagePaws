@@ -105,6 +105,17 @@ public sealed class BatchPipelineExecutor
             createdPath = created;
             if (!created)
                 return new FileBatchResult(input, FileOutcome.Failed, workingError, null);
+            // 在把文件交给处理器之前，用尚未释放的句柄解析真实物理位置：
+            // 输出目录内部若有指向外部的 Junction，字符串路径检查会通过，但文件实际落在输出根之外。
+            if (!PathIdentity.TryResolveHandle(workingHandle!, workingPath!, out var workingResolved, out var handleError)
+                || !PathIdentity.IsSameOrInside(workingResolved.PhysicalPath, expectedOutput.PhysicalPath))
+            {
+                TryDeleteCreated(ref workingHandle, workingPath);
+                return new FileBatchResult(input, FileOutcome.Failed,
+                    "工作副本实际不在输出目录内（路径可能经过链接/重定向），已拒绝处理："
+                    + (string.IsNullOrEmpty(handleError) ? workingResolved?.PhysicalPath : handleError),
+                    null);
+            }
             // 复制前已经校验过一次；复制后再核对实际输出根，若竞态期间被换成源目录/上级，
             // 通过创建的句柄清理刚创建的副本并失败，避免把产物留在源目录里或误删源文件。
             var postCopyProblem = PathIdentity.ValidateOutputIsolation(outputRoot, [input.SourcePath]);

@@ -18,9 +18,9 @@ public static class OptionValidator
             => "「清理空段落与多余空格」至少勾选一项",
         UnifyFormatOptions format => ValidateUnifyFormat(format),
         WatermarkOptions watermark => ValidateWatermark(watermark),
-        ImageWidthOptions image when image.WidthCm <= 0 || image.WidthCm > 200
+        ImageWidthOptions image when !double.IsFinite(image.WidthCm) || image.WidthCm <= 0 || image.WidthCm > 200
             => "「统一图片宽度」图片宽度应在 0–200 厘米之间",
-        ImageWidthOptions image when image.IgnoreSmallerThanPoints < 0
+        ImageWidthOptions image when !double.IsFinite(image.IgnoreSmallerThanPoints) || image.IgnoreSmallerThanPoints < 0
             => "「统一图片宽度」图片忽略尺寸不能为负数",
         TableStyleOptions table when string.IsNullOrWhiteSpace(table.TableStyle)
             => "「统一表格样式」表格样式名不能为空",
@@ -98,6 +98,10 @@ public static class OptionValidator
 
     private static string? ValidateUnifyFormat(UnifyFormatOptions format)
     {
+        if (!double.IsFinite(format.FontSize) || !double.IsFinite(format.FirstLineIndentChars)
+            || !double.IsFinite(format.LineSpacingMultiple) || !double.IsFinite(format.SpaceBefore)
+            || !double.IsFinite(format.SpaceAfter))
+            return "「统一字体与段落格式」数值参数无效（不能为 NaN 或无穷大）";
         if (format.FontSize < 0 || format.FirstLineIndentChars < 0 || format.LineSpacingMultiple < 0
             || format.SpaceBefore < 0 || format.SpaceAfter < 0)
             return "「统一字体与段落格式」字号、首行缩进、行距、段前/段后间距不能为负数";
@@ -114,6 +118,9 @@ public static class OptionValidator
 
     private static string? ValidateWatermark(WatermarkOptions watermark)
     {
+        if (!double.IsFinite(watermark.FontSize) || !double.IsFinite(watermark.ImageWidthPercent)
+            || !double.IsFinite(watermark.Rotation) || !double.IsFinite(watermark.TransparencyPercent))
+            return "「添加文字/图片水印」数值参数无效（不能为 NaN 或无穷大）";
         if (!watermark.DeleteExisting)
         {
             if (string.IsNullOrWhiteSpace(watermark.ImagePath) && string.IsNullOrWhiteSpace(watermark.Text))

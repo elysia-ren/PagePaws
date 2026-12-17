@@ -22,6 +22,7 @@ public static class DiagnosticReportWriter
         var builder = new StringBuilder();
         builder.AppendLine("PagePaws 本地诊断信息");
         builder.AppendLine("说明：本文件由用户手动导出，不包含文档内容，不自动上传。");
+        builder.AppendLine("      其中的日志片段可能包含本机文件路径、文件名或异常信息；分享给他人前请先检查并删除敏感内容。");
         builder.AppendLine($"导出时间：{timestamp:yyyy-MM-dd HH:mm:ss}");
         builder.AppendLine($"应用版本：{appVersion}");
         builder.AppendLine($"系统：{Environment.OSVersion}（{(Environment.Is64BitOperatingSystem ? "64" : "32")} 位）");

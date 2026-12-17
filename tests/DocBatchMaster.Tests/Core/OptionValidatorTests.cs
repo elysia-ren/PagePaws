@@ -74,4 +74,19 @@ public sealed class OptionValidatorTests
         Assert.NotNull(OptionValidator.Validate(new TableStyleOptions { AutoFit = "随机" }));
         Assert.Null(OptionValidator.Validate(new TableStyleOptions { AutoFit = "按窗口" }));
     }
+
+    [Fact]
+    public void NonFiniteNumbersAreRejectedForEveryNumericOption()
+    {
+        Assert.NotNull(OptionValidator.Validate(new ImageWidthOptions { WidthCm = double.NaN }));
+        Assert.NotNull(OptionValidator.Validate(new ImageWidthOptions { WidthCm = double.PositiveInfinity }));
+        Assert.NotNull(OptionValidator.Validate(new ImageWidthOptions { IgnoreSmallerThanPoints = double.NaN }));
+        Assert.NotNull(OptionValidator.Validate(new UnifyFormatOptions { FontSize = double.NaN }));
+        Assert.NotNull(OptionValidator.Validate(new UnifyFormatOptions { LineSpacingMultiple = double.PositiveInfinity }));
+        Assert.NotNull(OptionValidator.Validate(new UnifyFormatOptions { SpaceBefore = double.NaN }));
+        Assert.NotNull(OptionValidator.Validate(new WatermarkOptions { FontSize = double.NaN }));
+        Assert.NotNull(OptionValidator.Validate(new WatermarkOptions { Rotation = double.PositiveInfinity }));
+        Assert.NotNull(OptionValidator.Validate(new WatermarkOptions { TransparencyPercent = double.NaN }));
+        Assert.NotNull(OptionValidator.Validate(new ReplaceOptions { FindText = "a", FormatFontSize = double.PositiveInfinity }));
+    }
 }

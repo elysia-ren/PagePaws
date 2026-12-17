@@ -20,6 +20,8 @@ public sealed class EngineHostClient : IDisposable
     private readonly object _gate = new();
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Dictionary<int, TaskCompletionSource<EngineHostResponse>> _pending = new();
+    // 超时后请求可能仍在等待宿主响应；单独记住这些请求，迟到的响应到达时一并移除，避免字典无限增长。
+    private readonly HashSet<int> _abandoned = new();
     private readonly ConcurrentQueue<string> _stderrLines = new();
     private Process? _process;
     private StreamWriter? _writer;
@@ -46,6 +48,12 @@ public sealed class EngineHostClient : IDisposable
         {
             lock (_gate) return _process is { HasExited: false } ? _process.Id : null;
         }
+    }
+
+    /// <summary>仍在等待宿主响应的请求数（诊断与测试用）。</summary>
+    internal int PendingRequestCount
+    {
+        get { lock (_gate) return _pending.Count; }
     }
 
     public bool IsRunning
@@ -147,6 +155,7 @@ public sealed class EngineHostClient : IDisposable
         }
         catch (OperationCanceledException)
         {
+            RemovePending(requestId);
             throw new OperationCanceledException("操作已取消", token);
         }
 
@@ -165,7 +174,7 @@ public sealed class EngineHostClient : IDisposable
         };
     }
 
-    private static async Task SettleAfterCancelAsync(
+    private async Task SettleAfterCancelAsync(
         int requestId, TaskCompletionSource<EngineHostResponse> tcs, CancellationToken token)
     {
         var timeout = Task.Delay(CancelSettleTimeout, CancellationToken.None);
@@ -173,9 +182,23 @@ public sealed class EngineHostClient : IDisposable
         if (completed == timeout)
         {
             // 宿主在超时内没有确认：按取消返回，不无限等待。
+            lock (_gate)
+            {
+                if (_pending.ContainsKey(requestId)) _abandoned.Add(requestId);
+                _pending.Remove(requestId);
+            }
             tcs.TrySetCanceled(token);
         }
         // 宿主先返回时不再改写结果：cancelled/result/error 都交给正常响应路径，保持一致。
+    }
+
+    private void RemovePending(int requestId)
+    {
+        lock (_gate)
+        {
+            _pending.Remove(requestId);
+            _abandoned.Remove(requestId);
+        }
     }
 
     public async Task<EngineHostResponse> GetEngineInfoAsync(CancellationToken token = default)
@@ -270,7 +293,13 @@ public sealed class EngineHostClient : IDisposable
                     if (_pending.TryGetValue(response.Id, out var found))
                     {
                         _pending.Remove(response.Id);
+                        _abandoned.Remove(response.Id);
                         waiter = found;
+                    }
+                    else
+                    {
+                        // 超时后已被放弃的请求：迟到的响应直接丢弃，已无等待者。
+                        _abandoned.Remove(response.Id);
                     }
                 }
                 waiter?.TrySetResult(response);

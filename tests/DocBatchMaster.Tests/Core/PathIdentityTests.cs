@@ -257,4 +257,38 @@ public sealed class PathIdentityTests
         }
     }
 
+    [Fact]
+    public async Task InitialWorkingCopyCreatedThroughAnInnerJunctionIsRejectedBeforeTheProcessorRuns()
+    {
+        using var folder = new TempFolder().Create();
+        var source = folder.File("source/a.docx", "original");
+        var output = folder.Folder("Output");
+        var outside = folder.Folder("outside");
+        var inner = Path.Combine(output, "inner");
+        Directory.CreateDirectory(output);
+        TestJunction.Create(inner, outside);
+        var processor = new FakeProcessor("t.never", _ => ProcessResult.Ok("should not run"));
+
+        try
+        {
+            var summary = await new BatchPipelineExecutor().ExecuteBatchAsync(
+                [new BatchInput(source, Path.Combine("inner", "a.docx"))],
+                [new PipelineStep(processor, new FakeOptions())],
+                output,
+                null,
+                CancellationToken.None);
+
+            var result = Assert.Single(summary.Results);
+            Assert.Equal(FileOutcome.Failed, result.Outcome);
+            Assert.Contains("实际不在输出目录内", result.Message);
+            Assert.Empty(processor.SeenWorkingPaths);              // 处理器根本没拿到文件
+            Assert.Empty(Directory.GetFiles(outside, "*", SearchOption.AllDirectories));   // 外部目录没有留下副本
+            Assert.Equal("original", File.ReadAllText(source));
+        }
+        finally
+        {
+            TestJunction.Delete(inner);
+        }
+    }
+
 }

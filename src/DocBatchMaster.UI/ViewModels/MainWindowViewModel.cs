@@ -588,6 +588,7 @@ public partial class MainWindowViewModel : ObservableObject
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
                 Title = "导出本地诊断信息",
+                // 诊断日志可能带本机路径与文件名：提示用户分享前检查，且永远不会自动上传。
                 Filter = "文本文件 (*.txt)|*.txt",
                 FileName = $"PagePaws-诊断信息_{DateTime.Now:yyyyMMdd_HHmmss}.txt",
             };

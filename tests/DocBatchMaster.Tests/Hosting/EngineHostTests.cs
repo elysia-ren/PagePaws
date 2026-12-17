@@ -318,4 +318,32 @@ public sealed class EngineHostTests
             Context(path));
         Assert.True(next.IsSuccess, next.Message);
     }
+
+    [Fact]
+    public async Task Client_TimeoutAfterCancelLeavesNoPendingRequest()
+    {
+        using var folder = new TempFolder().Create();
+        using var client = new EngineHostClient(HostX64);
+        var path = RepoFixtures.Copy("basic.docx", folder.Folder("src"));
+        await client.GetEngineInfoAsync();
+        var previousTimeout = EngineHostClient.CancelSettleTimeout;
+        EngineHostClient.CancelSettleTimeout = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            var requestWritten = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.RequestWritten += _ => requestWritten.TrySetResult(true);
+            var inflight = client.ExecuteAsync(
+                "word.to_pdf", typeof(ToPdfOptions), new ToPdfOptions(), Context(path), cts.Token);
+            await requestWritten.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            cts.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => inflight);
+            Assert.Equal(0, client.PendingRequestCount);
+        }
+        finally
+        {
+            EngineHostClient.CancelSettleTimeout = previousTimeout;
+        }
+    }
 }

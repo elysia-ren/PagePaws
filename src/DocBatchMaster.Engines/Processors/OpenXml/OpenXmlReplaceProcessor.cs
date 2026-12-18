@@ -24,8 +24,11 @@ public sealed class OpenXmlReplaceOptions
 /// 段内文本被拆成多个 run 时按段内拼接后的偏移匹配，替换文本放在命中起点所在的 run 里，
 /// 尽量保留原有字符格式。
 /// </summary>
-public sealed class OpenXmlFastReplaceProcessor : FileProcessorBase<OpenXmlReplaceOptions>
+public sealed class OpenXmlFastReplaceProcessor : FileProcessorBase<OpenXmlReplaceOptions>, IFileParallelism
 {
+    /// <summary>OpenXML 处理器无共享可变状态，可按文件并行；实际并行度由调度器取所有步骤的最小值。</summary>
+    public int ParallelFileCount => Environment.ProcessorCount;
+
     public override string Id => "openxml.fast_replace";
 
     public override string Name => "极速纯文本替换（OpenXML）";

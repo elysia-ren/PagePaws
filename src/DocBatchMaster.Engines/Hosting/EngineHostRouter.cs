@@ -1,4 +1,5 @@
 using DocBatchMaster.Core;
+using DocBatchMaster.Core.Interfaces;
 using DocBatchMaster.Engines.Com;
 
 namespace DocBatchMaster.Engines.Hosting;
@@ -6,37 +7,71 @@ namespace DocBatchMaster.Engines.Hosting;
 /// <summary>
 /// 按引擎选择结果把"文档引擎类处理器"的调用路由到对应位数的 EngineHost 进程：
 /// Microsoft Word → x64 宿主；WPS Writer → x86 宿主。宿主按需启动、缓存复用，进程死了下次调用自动重启。
+///
+/// 大批量处理时单个 Word/WPS 自动化实例只能串行跑、且是单线程 CPU 工作（跨进程 COM 往返是主要开销），
+/// 因此这里可以开多条并行通道：每条通道是一个独立的 EngineHost 进程 + 独立引擎实例。
+/// 通道数默认由本机 CPU 核数自动决定（不需要用户选择），也可以用 DBM_ENGINE_LANES 覆盖；1 即完全退回串行。
 /// </summary>
-public sealed class EngineHostRouter : IDisposable
+public sealed class EngineHostRouter : IFileParallelism, IDisposable
 {
     private readonly object _gate = new();
     private readonly string? _hostDirectoryOverride;
     private readonly Func<EngineProbeResult> _probe;
-    private readonly Dictionary<EngineBitness, EngineHostClient> _clients = new();
+    private readonly Dictionary<(EngineBitness Bitness, int Slot), EngineHostClient> _clients = new();
+    private readonly Dictionary<EngineBitness, int> _nextSlot = new();
+    private readonly Dictionary<string, int> _fileLanes = new(StringComparer.OrdinalIgnoreCase);
+    private int _lanes = 1;
     private bool _disposed;
 
     public EngineHostRouter(string? hostDirectoryOverride = null, Func<EngineProbeResult>? probe = null)
     {
         _hostDirectoryOverride = hostDirectoryOverride ?? Environment.GetEnvironmentVariable("DBM_ENGINE_HOST_DIR");
         _probe = probe ?? EngineProbe.Detect;
+        _lanes = 1;
     }
 
     public EnginePreference Preference { get; set; } = EnginePreference.Auto;
 
+    /// <summary>
+    /// 按本机资源自动决定并行通道数：COM 自动化是 CPU 密集型（每 2 核 1 条），
+    /// 同时每个引擎实例要占数百 MB，内存不足时减少通道（每条约预留 1 GB），封顶 4 条。
+    /// </summary>
+    public static int AutoLanes
+    {
+        get
+        {
+            var byCpu = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+            var availableGb = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024.0 * 1024 * 1024);
+            var byMemory = Math.Clamp((int)(availableGb / 1.0), 1, 4);
+            return Math.Min(byCpu, byMemory);
+        }
+    }
+
+    /// <summary>并行通道数：每条通道是独立的 EngineHost 进程（各自一个 Word/WPS 自动化实例）。</summary>
+    public int Lanes
+    {
+        get => _lanes;
+        init => _lanes = Math.Clamp(value, 1, 8);
+    }
+
+    /// <summary>供批处理调度器决定同时处理几个文件；应用层自动用 <see cref="AutoLanes"/>，测试默认单通道。</summary>
+    public int ParallelFileCount => _lanes;
+
     public EngineSelection GetSelection() => EngineSelector.Select(_probe(), Preference);
 
-    /// <summary>当前已启动的宿主进程概况（诊断导出用）：位数、PID、是否运行中。不启动任何进程。</summary>
+    /// <summary>当前已启动的宿主进程概况（诊断导出用）：位数、通道、PID、是否运行中。不启动任何进程。</summary>
     public IReadOnlyList<string> DescribeRunningHosts()
     {
         var lines = new List<string>();
         lock (_gate)
         {
-            foreach (var (bitness, client) in _clients)
+            foreach (var ((bitness, slot), client) in _clients.OrderBy(pair => pair.Key.Slot))
             {
                 var arch = bitness == EngineBitness.X64 ? "x64" : "x86";
+                var laneText = _lanes > 1 ? $"通道 {slot + 1}/{_lanes}：" : string.Empty;
                 lines.Add(client.IsRunning && client.HostProcessId is { } pid
-                    ? $"EngineHost.{arch}：运行中（PID {pid}）"
-                    : $"EngineHost.{arch}：未运行");
+                    ? $"EngineHost.{arch}：{laneText}运行中（PID {pid}）"
+                    : $"EngineHost.{arch}：{laneText}未运行");
             }
         }
         return lines;
@@ -72,27 +107,46 @@ public sealed class EngineHostRouter : IDisposable
             return ProcessResult.Fail(reason);
 
         var executable = EngineHostLocator.Find(selection.Bitness, _hostDirectoryOverride)!;
-        var client = GetClient(selection.Bitness, executable);
+        var client = GetClient(selection.Bitness, executable, PickSlotForFile(selection.Bitness, context.OriginalPath));
         return await client.ExecuteAsync(processorId, optionsType, options, context, token).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 同一个文件的所有步骤固定走同一条通道（按源文件路径做亲和），这样多步骤链的中间产物始终由同一引擎实例处理，
+    /// 不同文件之间按轮询分摊到各通道。单通道时恒为 0。
+    /// </summary>
+    private int PickSlotForFile(EngineBitness bitness, string fileKey)
+    {
+        if (_lanes <= 1 || string.IsNullOrEmpty(fileKey)) return 0;
+        lock (_gate)
+        {
+            if (_fileLanes.TryGetValue(fileKey, out var assigned)) return assigned;
+            if (_fileLanes.Count > 4096) _fileLanes.Clear();      // 长期运行不无限增长
+            _nextSlot.TryGetValue(bitness, out var current);
+            _nextSlot[bitness] = (current + 1) % _lanes;
+            _fileLanes[fileKey] = current;
+            return current;
+        }
     }
 
     public async Task<EngineHostResponse> GetEngineInfoAsync(EngineBitness bitness, CancellationToken token = default)
     {
         var executable = EngineHostLocator.Find(bitness, _hostDirectoryOverride)
             ?? throw new EngineHostException($"找不到 {bitness} 引擎宿主程序（EngineHost.{(bitness == EngineBitness.X64 ? "x64" : "x86")}.exe）");
-        var client = GetClient(bitness, executable);
+        var client = GetClient(bitness, executable, 0);
         return await client.GetEngineInfoAsync(token).ConfigureAwait(false);
     }
 
-    private EngineHostClient GetClient(EngineBitness bitness, string executable)
+    private EngineHostClient GetClient(EngineBitness bitness, string executable, int slot)
     {
         lock (_gate)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(EngineHostRouter));
-            if (!_clients.TryGetValue(bitness, out var client))
+            var key = (bitness, slot);
+            if (!_clients.TryGetValue(key, out var client))
             {
                 client = new EngineHostClient(executable);
-                _clients[bitness] = client;
+                _clients[key] = client;
             }
             return client;
         }

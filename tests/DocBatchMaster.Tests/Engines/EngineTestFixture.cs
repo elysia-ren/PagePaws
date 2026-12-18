@@ -18,8 +18,11 @@ public sealed class EngineTestFixture : IDisposable
     {
         Available = EngineProbe.Detect().Available;
         Host = new WordComHost();
+        // 默认单通道，保证原有集成测试的时序假设不变；压测/需要覆盖时用 DBM_ENGINE_LANES 打开多通道并行。
+        var lanes = int.TryParse(Environment.GetEnvironmentVariable("DBM_ENGINE_LANES"), out var parsed) ? Math.Clamp(parsed, 1, 8) : 1;
         Router = new EngineHostRouter
         {
+            Lanes = lanes,
             Preference = IntPtr.Size == 8 ? EnginePreference.MicrosoftWord : EnginePreference.Wps,
         };
 

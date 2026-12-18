@@ -63,7 +63,15 @@ public partial class App : Application
                 services.AddSingleton(new SettingsStore());
                 services.AddSingleton<WordComHost>();
                 services.AddSingleton<BatchPipelineExecutor>();
-                services.AddSingleton<EngineHostRouter>();
+                services.AddSingleton<EngineHostRouter>(_ =>
+        {
+            // 大批量文档引擎处理是单线程 CPU 密集的 COM 自动化：按 CPU 核数自动开并行引擎通道，
+            // 不需要用户选择；DBM_ENGINE_LANES 仅作诊断/覆盖用（1 = 串行）。
+            var lanes = int.TryParse(Environment.GetEnvironmentVariable("DBM_ENGINE_LANES"), out var overrideLanes)
+                ? Math.Clamp(overrideLanes, 1, 8)
+                : EngineHostRouter.AutoLanes;
+            return new EngineHostRouter { Lanes = lanes };
+        });
 
                 // 处理器自动注册：新增一个实现了 IFileProcessor 的类就会被发现，这里不用改。
                 // 需要 WordComHost 的文档引擎处理器在界面进程里只当作"元数据来源"，

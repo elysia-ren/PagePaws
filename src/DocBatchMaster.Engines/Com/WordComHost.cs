@@ -223,6 +223,30 @@ public sealed class WordComHost : IDisposable
 
     private (Word.Application App, List<OwnedProcess> Owned) StartEngine()
     {
+        // 多通道并行时多个 EngineHost 会同时激活引擎：若不加跨进程互斥，A 宿主可能把 B 刚起的 /Automation
+        // 进程也认领进自己的所有权列表，退出时互相误杀。用一个命名互斥体把“激活→认领完成”串行化，
+        // 认领之后才放行另一个宿主，保证每个宿主只认领自己新唤起的那批进程。
+        using var activationGate = new Mutex(false, @"Local\PagePaws.EngineActivation");
+        var gateTaken = false;
+        try
+        {
+            try { gateTaken = activationGate.WaitOne(TimeSpan.FromSeconds(90)); }
+            catch (AbandonedMutexException) { gateTaken = true; }
+            if (!gateTaken)
+                throw new EngineUnavailableException("等待引擎激活超时（另一个引擎实例启动过慢），请稍后重试");
+            return StartEngineWithinGate();
+        }
+        finally
+        {
+            if (gateTaken)
+            {
+                try { activationGate.ReleaseMutex(); } catch (ApplicationException) { /* 不是持有线程 */ }
+            }
+        }
+    }
+
+    private (Word.Application App, List<OwnedProcess> Owned) StartEngineWithinGate()
+    {
         var before = CurrentEnginePids();
         var activatedAtUtc = DateTime.UtcNow;
         _operationsOnEngine = 0;

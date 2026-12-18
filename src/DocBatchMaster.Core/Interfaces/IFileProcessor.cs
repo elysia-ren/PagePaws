@@ -27,6 +27,16 @@ public interface IFileProcessor
     Task<ProcessResult> ExecuteAsync(object options, FileContext context, CancellationToken token);
 }
 
+/// <summary>
+/// 可选：处理器（或代理）声明批处理时允许同时处理几个文件。
+/// 文档引擎处理器是单线程 CPU 密集的 COM 自动化，多开独立引擎实例才能利用多核；
+/// 调度器读取这个值决定并行度，处理器自己负责把并发调用路由到不同的引擎实例。
+/// </summary>
+public interface IFileParallelism
+{
+    int ParallelFileCount { get; }
+}
+
 /// <summary>处理器基类：参数是强类型，参数类型就是界面配置模板的键。</summary>
 public abstract class FileProcessorBase<TOptions> : IFileProcessor
     where TOptions : class, new()

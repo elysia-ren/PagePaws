@@ -57,6 +57,10 @@ public sealed class BatchPipelineExecutor
         if (!PathIdentity.TryResolveExisting(outputRoot, out var expectedOutput, out var rootError))
             throw new InvalidOperationException("无法确认输出目录的真实位置：" + rootError);
 
+        var degree = DetermineParallelism(steps, inputs.Count);
+        if (degree > 1)
+            return await ExecuteParallelAsync(inputs, steps, outputRoot, expectedOutput, degree, progress, token).ConfigureAwait(false);
+
         for (var i = 0; i < inputs.Count; i++)
         {
             var input = inputs[i];
@@ -79,6 +83,72 @@ public sealed class BatchPipelineExecutor
             progress?.Report(new BatchProgress(i + 1, inputs.Count, result));
         }
         return new BatchSummary(results, cancelled);
+    }
+
+    /// <summary>
+    /// 自动决定同时处理几个文件：只有所有处理器都声明了并行度（例如都路由到多通道文档引擎宿主）时才并行，
+    /// 取各步骤声明值的最小值；任何步骤不支持并行（没有实现 IFileParallelism）都退回串行，保持未知处理器的安全。
+    /// </summary>
+    private static int DetermineParallelism(IReadOnlyList<PipelineStep> steps, int fileCount)
+    {
+        if (steps.Count == 0 || fileCount <= 1) return 1;
+        var degree = int.MaxValue;
+        foreach (var step in steps)
+        {
+            if (step.Processor is not IFileParallelism parallelism) return 1;
+            degree = Math.Min(degree, Math.Max(1, parallelism.ParallelFileCount));
+        }
+        return Math.Min(degree == int.MaxValue ? 1 : degree, fileCount);
+    }
+
+    private async Task<BatchSummary> ExecuteParallelAsync(
+        IReadOnlyList<BatchInput> inputs,
+        IReadOnlyList<PipelineStep> steps,
+        string outputRoot,
+        ResolvedPath expectedOutput,
+        int degree,
+        IProgress<BatchProgress>? progress,
+        CancellationToken token)
+    {
+        var results = new FileBatchResult?[inputs.Count];
+        var cancelled = 0;
+        var completed = 0;
+        var next = -1;
+
+        async Task WorkerAsync()
+        {
+            while (true)
+            {
+                var i = Interlocked.Increment(ref next);
+                if (i >= inputs.Count) return;
+                var input = inputs[i];
+                FileBatchResult result;
+                if (token.IsCancellationRequested)
+                {
+                    Interlocked.Exchange(ref cancelled, 1);
+                    result = new FileBatchResult(input, FileOutcome.Cancelled, "已取消，未处理", null);
+                }
+                else
+                {
+                    // 与串行路径相同的输出根隔离检查；每个文件仍然先复制到工作副本再处理。
+                    var liveProblem = PathIdentity.ValidateOutputIsolation(outputRoot, [input.SourcePath]);
+                    result = liveProblem is not null
+                        ? new FileBatchResult(input, FileOutcome.Failed, "输出目录安全校验失败：" + liveProblem, null)
+                        : await ProcessOneAsync(input, steps, outputRoot, expectedOutput, token).ConfigureAwait(false);
+                }
+                results[i] = result;
+                if (result.Outcome == FileOutcome.Cancelled) Interlocked.Exchange(ref cancelled, 1);
+                var done = Interlocked.Increment(ref completed);
+                progress?.Report(new BatchProgress(done, inputs.Count, result));
+            }
+        }
+
+        var workers = Enumerable.Range(0, degree).Select(_ => Task.Run(WorkerAsync)).ToArray();
+        await Task.WhenAll(workers).ConfigureAwait(false);
+        var ordered = new List<FileBatchResult>(inputs.Count);
+        for (var i = 0; i < inputs.Count; i++)
+            ordered.Add(results[i] ?? new FileBatchResult(inputs[i], FileOutcome.Failed, "内部错误：没有结果", null));
+        return new BatchSummary(ordered, cancelled != 0);
     }
 
     private static async Task<FileBatchResult> ProcessOneAsync(

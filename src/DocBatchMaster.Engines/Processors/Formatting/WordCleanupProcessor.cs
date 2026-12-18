@@ -55,16 +55,67 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
         var spaceEdits = 0;
         var removedEmpty = 0;
 
-        if (options.TrimEdgeSpaces || options.CollapseRepeatedSpaces)
+        // 先用一次整篇文本扫描判断有没有空白/空段候选：真实语料绝大多数文档两者都没有，
+        // 此时完全跳过逐段落 COM 往返（实测每段落读取要 ~7ms，65 段两遍就是 1 秒多）。
+        var wholeText = string.Empty;
+        try { wholeText = rcws.Use(doc.Content).Text ?? string.Empty; }
+        catch (COMException) { wholeText = string.Empty; }
+        var hasSpaceCandidates = (options.TrimEdgeSpaces || options.CollapseRepeatedSpaces) && HasSpaceCandidates(wholeText, options);
+        var hasEmptyCandidates = options.RemoveEmptyParagraphs && HasEmptyCandidates(wholeText);
+
+        if (hasSpaceCandidates)
             spaceEdits = CleanSpaces(doc, rcws, options, token);
 
-        if (options.RemoveEmptyParagraphs)
+        if (hasEmptyCandidates)
             removedEmpty = RemoveEmptyParagraphs(doc, rcws, options, token);
 
         var changed = spaceEdits > 0 || removedEmpty > 0;
         var message = $"已清理：删除空段落 {removedEmpty} 个，处理空白 {spaceEdits} 处";
         return WordFormattingRunner.Finish(
             doc, changed, message, "未发现可清理的空段落或多余空格，文件未改动", context, trackRevisions);
+    }
+
+    /// <summary>整篇文本里是否存在需要清理的段首段尾空白或连续空格的段落（保守判断，只用于跳过无用扫描）。</summary>
+    private static bool HasSpaceCandidates(string wholeText, CleanupOptions options)
+    {
+        foreach (var raw in wholeText.Split('\r', '\a'))
+        {
+            var contentEnd = ContentEnd(raw);
+            if (contentEnd <= 0) continue;
+            var text = raw[..contentEnd];
+            if (options.TrimEdgeSpaces && (IsTrimmable(text[0]) || IsTrimmable(text[^1]))) return true;
+            if (options.CollapseRepeatedSpaces && HasRepeatedCollapsibleSpace(text)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>整篇文本里是否存在空段落（只有空白字符的段落）。</summary>
+    private static bool HasEmptyCandidates(string wholeText)
+    {
+        var pieces = wholeText.Split('\r');
+        // 只有一个段落标记的文档（最后一段是必需的段落标记）不算可删空段。
+        if (pieces.Length <= 2) return false;
+        for (var i = 0; i < pieces.Length - 1; i++)
+        {
+            var text = pieces[i].TrimEnd('\a', '\x07');
+            if (text.Length == 0) return true;
+            var allTrimmable = true;
+            foreach (var c in text)
+            {
+                if (!IsTrimmable(c)) { allTrimmable = false; break; }
+            }
+            if (allTrimmable) return true;
+        }
+        return false;
+    }
+
+    private static bool HasRepeatedCollapsibleSpace(string text)
+    {
+        for (var i = 1; i < text.Length; i++)
+        {
+            if (IsCollapsibleSpace(text[i]) && IsCollapsibleSpace(text[i - 1])) return true;
+        }
+        return false;
     }
 
     private static int CleanSpaces(Word.Document doc, ComScope rcws, CleanupOptions options, CancellationToken token)
@@ -90,19 +141,19 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
             catch (COMException) { continue; }
 
             if (!MatchesFilter(paragraph, range, rcws, options, styleName)) continue;
-            if (!IsSafeForSpaceEdit(range, rcws)) continue;
             var contentEnd = ContentEnd(text);
             if (contentEnd <= 0) continue;
             var start = range.Start;
 
             var lead = 0;
             var trailStart = contentEnd;
+            var pending = new List<(int Start, int End)>();
             if (options.TrimEdgeSpaces)
             {
                 while (lead < contentEnd && IsTrimmable(text[lead])) lead++;
                 while (trailStart > lead && IsTrimmable(text[trailStart - 1])) trailStart--;
-                if (lead > 0) edits.Add((start, start + lead));
-                if (trailStart < contentEnd) edits.Add((start + trailStart, start + contentEnd));
+                if (lead > 0) pending.Add((start, start + lead));
+                if (trailStart < contentEnd) pending.Add((start + trailStart, start + contentEnd));
             }
 
             if (options.CollapseRepeatedSpaces)
@@ -114,7 +165,7 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
                     {
                         var q = p + 1;
                         while (q < trailStart && IsCollapsibleSpace(text[q])) q++;
-                        if (q - p >= 2) edits.Add((start + p + 1, start + q));    // 保留第一个空格
+                        if (q - p >= 2) pending.Add((start + p + 1, start + q));    // 保留第一个空格
                         p = q;
                     }
                     else
@@ -123,6 +174,11 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
                     }
                 }
             }
+            // 只有确实要改这个段落时才做昂贵的安全探测（Fields/InlineShapes/ShapeRange/Text 都是跨进程 COM 调用）；
+            // 绝大多数段落没有任何空白问题，跳过探测避免每段白白多出上千次往返。
+            if (pending.Count == 0) continue;
+            if (!IsSafeForSpaceEdit(range, rcws, text)) continue;
+            edits.AddRange(pending);
         }
 
         return ApplyDeletions(doc, rcws, edits, token);
@@ -236,11 +292,11 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
         return applied;
     }
 
-    private static bool IsSafeForSpaceEdit(Word.Range range, ComScope rcws)
+    private static bool IsSafeForSpaceEdit(Word.Range range, ComScope rcws, string knownText)
     {
         try
         {
-            var text = range.Text ?? string.Empty;
+            var text = knownText;
             if (text.IndexOfAny(['\f', '\x0c', '\x01', '\x13', '\x14', '\x15']) >= 0) return false;
             if (rcws.Use(range.Fields).Count > 0) return false;
             if (rcws.Use(range.InlineShapes).Count > 0) return false;
@@ -257,8 +313,6 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
     {
         try
         {
-            if (InTable(range)) return false;
-
             var text = range.Text ?? string.Empty;
             if (text.IndexOfAny(['\f', '\x0c', '\x01', '\x13', '\x14', '\x15']) >= 0) return false;
             var contentEnd = ContentEnd(text);
@@ -267,6 +321,8 @@ public sealed class WordCleanupProcessor(WordComHost host) : FileProcessorBase<C
                 if (!IsTrimmable(text[i])) return false;    // 有实际内容
             }
 
+            // 先确认文本为空，再做表格/域/形状等昂贵的跨进程探测；有内容的段落直接跳过。
+            if (InTable(range)) return false;
             if (rcws.Use(range.Fields).Count > 0) return false;
             if (rcws.Use(range.InlineShapes).Count > 0) return false;
             if (HasFloatingShapes(rcws, range)) return false;

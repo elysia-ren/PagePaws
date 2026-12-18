@@ -84,7 +84,26 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
 
     private static ProcessResult Export(EngineHandle handle, ToPdfOptions options, int fromPage, int toPage, FileContext context)
     {
+        // 高负载并发下 Word 导出 PDF 偶尔会瞬时失败（实测约 0.5%，同一文件单独重跑必成功）。
+        // 最多尝试 3 次；密码/打开失败等确定性错误不重试，半成品 PDF 在重试前会清掉。
+        const int maxAttempts = 3;
+        // 路径只算一次：否则第一次失败留下的半成品会让下一次改用 _2.pdf 之类的新名字，半成品永远留在输出目录。
         var pdfPath = PathNormalizer.UniquePath(Path.ChangeExtension(context.WorkingPath, ".pdf"));
+        ProcessResult? last = null;
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            last = ExportOnce(handle, options, fromPage, toPage, context, pdfPath);
+            if (last.IsSuccess || !last.Retryable) return last;
+            try { if (File.Exists(pdfPath)) File.Delete(pdfPath); }
+            catch (IOException) { /* 下次导出会覆盖；删不掉不影响重试 */ }
+            Thread.Sleep(TimeSpan.FromMilliseconds(300 * attempt));
+        }
+        return last!;
+    }
+
+    private static ProcessResult ExportOnce(
+        EngineHandle handle, ToPdfOptions options, int fromPage, int toPage, FileContext context, string pdfPath)
+    {
         var rcws = new ComScope();
         try
         {
@@ -138,7 +157,7 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
 
             return File.Exists(pdfPath)
                 ? ProcessResult.Ok("已导出 PDF", pdfPath)
-                : ProcessResult.Fail("引擎报告成功，但没有生成 PDF");
+                : ProcessResult.Fail("引擎报告成功，但没有生成 PDF", retryable: true);
         }
         catch (COMException ex) when (IsPasswordError(ex))
         {
@@ -148,10 +167,33 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
         {
             return ProcessResult.Fail("文档无法打开（可能受密码保护或已损坏）");
         }
+        catch (COMException ex)
+        {
+            // 高负载下 Word 导出偶尔会瞬时失败；把 HRESULT 和原始消息带出来，方便判断是否可重试。
+            var retryable = IsTransientExportFailure(ex);
+            return ProcessResult.Fail($"导出 PDF 失败（0x{ex.HResult:X8}）：{ex.Message}", retryable);
+        }
         finally
         {
             rcws.ReleaseAll();
         }
+    }
+
+    /// <summary>
+    /// 是否属于可重试的瞬时导出失败：RPC 断连/忙、导出接口拒绝等。
+    /// 文件系统错误（磁盘满、无权限）和文档本身的问题不重试。
+    /// </summary>
+    private static bool IsTransientExportFailure(COMException ex)
+    {
+        return ex.HResult is unchecked((int)0x800A1600)     // Word：导出失败/命令不可用
+            or unchecked((int)0x800706BA)                    // RPC_S_SERVER_UNAVAILABLE
+            or unchecked((int)0x800706BE)                    // RPC_S_CALL_FAILED
+            or unchecked((int)0x800706BF)                    // RPC_S_CALL_FAILED_DNE
+            or unchecked((int)0x80010108)                    // RPC_E_DISCONNECTED
+            or unchecked((int)0x800401FD)                    // CO_E_OBJECTNOTCONNECTED
+            or unchecked((int)0x80080005)                    // CO_E_SERVER_EXEC_FAILURE
+            or unchecked((int)0x800A1066)                    // Word：命令失败（导出时偶发）
+            or unchecked((int)0x80004005);                   // E_FAIL：高负载下导出偶发
     }
 
     private static bool IsPasswordError(COMException ex)

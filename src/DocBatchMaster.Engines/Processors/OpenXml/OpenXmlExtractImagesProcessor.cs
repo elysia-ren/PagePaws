@@ -22,8 +22,11 @@ public sealed class ExtractImagesOptions
 /// 提取 .docx 里的原始图片到输出目录的子文件夹；已有同名文件不覆盖（自动加序号），
 /// 并在该文件夹写一份 UTF-8 BOM 的图片清单 CSV。
 /// </summary>
-public sealed class OpenXmlExtractImagesProcessor : FileProcessorBase<ExtractImagesOptions>
+public sealed class OpenXmlExtractImagesProcessor : FileProcessorBase<ExtractImagesOptions>, IFileParallelism
 {
+    /// <summary>OpenXML 处理器无共享可变状态，可按文件并行；实际并行度由调度器取所有步骤的最小值。</summary>
+    public int ParallelFileCount => Environment.ProcessorCount;
+
     private static readonly Encoding Utf8WithBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
 
     public override string Id => "openxml.extract_images";

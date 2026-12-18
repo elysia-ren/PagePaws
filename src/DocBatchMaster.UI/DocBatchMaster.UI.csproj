@@ -4,7 +4,7 @@
     <OutputType>WinExe</OutputType>
     <UseWPF>true</UseWPF>
     <AssemblyName>PagePaws</AssemblyName>
-    <Version>0.3.4</Version>
+    <Version>0.3.5</Version>
     <Product>稿纸猫</Product>
     <AssemblyTitle>稿纸猫 PagePaws</AssemblyTitle>
     <Company>PagePaws</Company>

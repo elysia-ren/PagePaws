@@ -277,17 +277,42 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
 
     private static int ReplaceIn(ComScope rcws, Word.Range range, ReplaceOptions options, FindRule rule, CancellationToken token)
     {
-        var find = rcws.Use(range.Find);
-        ResetFind(rcws, find, options, rule);
+        // 纯文本规则（无通配符/格式条件）先读一次 story 文本做低成本预检：
+        // 绝大多数文档不含待查词，这样可以省掉 ResetFind（约 30 次 COM 属性设置）+ 两次 Find 扫描。
+        if (IsPlainTextRule(options, rule))
+        {
+            string storyText;
+            try { storyText = range.Text ?? string.Empty; }
+            catch (COMException) { storyText = string.Empty; }
+            if (!ContainsLiteral(storyText, rule.Find, options)) return 0;
+        }
+
         // 先只读统计命中次数，再用原有 wdReplaceAll 一次替换：替换行为与旧版完全一致。
         // 探测在通配符/格式条件下也尝试执行；探测失败时仍按原逻辑替换，但报告会说明次数未知。
         var count = CountMatches(rcws, range, options, rule, token);
+        // 探测成功且确认 0 命中：不必再做第二遍 Find.Execute（整篇扫描很贵，实测无命中文档每规则省一半时间）。
+        if (count == 0) return 0;
+        // 确认有命中后才设置 Find（CountMatches 已经用同样的参数探测过），避免零命中时白设两次。
+        var find = rcws.Use(range.Find);
+        ResetFind(rcws, find, options, rule);
         var replaced = find.Execute(Replace: Word.WdReplace.wdReplaceAll);
         if (!replaced) return 0;
         if (count >= 0) return Math.Max(1, count);
         _unknownCount = true;
         return 1;
     }
+
+    private static bool IsPlainTextRule(ReplaceOptions options, FindRule rule)
+        => !options.UseWildcards
+           && string.IsNullOrWhiteSpace(options.FormatFontName)
+           && options.FormatFontSize <= 0
+           && !options.OnlyBold && !options.OnlyItalic
+           && string.IsNullOrWhiteSpace(options.FormatStyleName)
+           && rule.Find.Length > 0
+           && rule.Find.IndexOfAny([' ', '\t', '\u3000', '?', '*', '^', '[', ']', '<', '>', '\\', '#']) < 0;
+
+    private static bool ContainsLiteral(string text, string find, ReplaceOptions options)
+        => text.Contains(find, options.MatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
     private static int CountMatches(ComScope rcws, Word.Range range, ReplaceOptions options, FindRule rule, CancellationToken token)
     {
@@ -420,6 +445,16 @@ public sealed class WordDeepReplaceProcessor(WordComHost host) : FileProcessorBa
         if (frame.HasText == 0) return;
 
         var textRange = rcws.Use(frame.TextRange);
+        if (rules.Any(rule => IsPlainTextRule(options, rule)))
+        {
+            string shapeText;
+            try { shapeText = textRange.Text ?? string.Empty; }
+            catch (COMException) { shapeText = string.Empty; }
+            var plainRules = rules.Where(rule => IsPlainTextRule(options, rule))
+                .Where(rule => ContainsLiteral(shapeText, rule.Find, options)).ToList();
+            if (plainRules.Count == 0) return;
+            rules = plainRules;
+        }
         foreach (var rule in rules)
         {
             token.ThrowIfCancellationRequested();

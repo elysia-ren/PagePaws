@@ -82,10 +82,11 @@ internal sealed record FakeOptions;
 
 /// <summary>测试用的处理器：行为由委托决定，并记录每次调用时看到的工作文件。</summary>
 internal sealed class FakeProcessor(string id, Func<FileContext, ProcessResult> body, string[]? extensions = null)
-    : FileProcessorBase<FakeOptions>
+    : FileProcessorBase<FakeOptions>, IFileParallelism
 {
     public List<string> SeenWorkingPaths { get; } = new();
-    public int Calls { get; private set; }
+    /// <summary>声明的并行度；1 表示不并行（默认，兼容老测试）。</summary>
+    public int ParallelFileCount { get; init; } = 1;
 
     public override string Id => id;
     public override string Name => id;
@@ -97,9 +98,13 @@ internal sealed class FakeProcessor(string id, Func<FileContext, ProcessResult> 
     protected override Task<ProcessResult> ExecuteAsync(FakeOptions options, FileContext context, CancellationToken token)
     {
         lock (SeenWorkingPaths) SeenWorkingPaths.Add(context.WorkingPath);
-        Calls++;
+        Interlocked.Increment(ref _calls);
         return Task.FromResult(body(context));
     }
+
+    private int _calls;
+
+    public int Calls => Volatile.Read(ref _calls);
 }
 
 /// <summary>同步记录进度的 IProgress，避免 Progress&lt;T&gt; 的异步回调让断言不稳定。</summary>

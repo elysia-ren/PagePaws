@@ -169,7 +169,10 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
         }
         catch (COMException ex)
         {
-            // 高负载下 Word 导出偶尔会瞬时失败；把 HRESULT 和原始消息带出来，方便判断是否可重试。
+            // RPC 断连类错误说明引擎实例可能已经失效：直接抛给 WordComHost，由它回收引擎并让下一个文件用新实例，
+            // 不在同一个失效的 handle.App 上重试。
+            if (IsEngineConnectionLost(ex)) throw;
+            // 其余导出失败视为瞬时故障，带上 HRESULT 供诊断，并按 Retryable 决定是否重试。
             var retryable = IsTransientExportFailure(ex);
             return ProcessResult.Fail($"导出 PDF 失败（0x{ex.HResult:X8}）：{ex.Message}", retryable);
         }
@@ -179,21 +182,25 @@ public sealed class WordToPdfProcessor(WordComHost host) : FileProcessorBase<ToP
         }
     }
 
-    /// <summary>
-    /// 是否属于可重试的瞬时导出失败：RPC 断连/忙、导出接口拒绝等。
-    /// 文件系统错误（磁盘满、无权限）和文档本身的问题不重试。
-    /// </summary>
-    private static bool IsTransientExportFailure(COMException ex)
+    /// <summary>引擎/RPC 连接已断开：应当让宿主回收引擎，而不是在同一实例上重试。</summary>
+    private static bool IsEngineConnectionLost(COMException ex)
     {
-        return ex.HResult is unchecked((int)0x800A1600)     // Word：导出失败/命令不可用
-            or unchecked((int)0x800706BA)                    // RPC_S_SERVER_UNAVAILABLE
+        return ex.HResult is unchecked((int)0x800706BA)     // RPC_S_SERVER_UNAVAILABLE
             or unchecked((int)0x800706BE)                    // RPC_S_CALL_FAILED
             or unchecked((int)0x800706BF)                    // RPC_S_CALL_FAILED_DNE
             or unchecked((int)0x80010108)                    // RPC_E_DISCONNECTED
             or unchecked((int)0x800401FD)                    // CO_E_OBJECTNOTCONNECTED
-            or unchecked((int)0x80080005)                    // CO_E_SERVER_EXEC_FAILURE
-            or unchecked((int)0x800A1066)                    // Word：命令失败（导出时偶发）
-            or unchecked((int)0x80004005);                   // E_FAIL：高负载下导出偶发
+            or unchecked((int)0x80080005);                   // CO_E_SERVER_EXEC_FAILURE
+    }
+
+    /// <summary>
+    /// 是否属于可重试的瞬时导出失败：仅在引擎实例仍然健康、只是导出命令偶发失败时重试。
+    /// 连接断开类错误（见 <see cref="IsEngineConnectionLost"/>）不在此列；E_FAIL 过于宽泛，也不当作瞬时故障。
+    /// </summary>
+    private static bool IsTransientExportFailure(COMException ex)
+    {
+        return ex.HResult is unchecked((int)0x800A1600)     // Word：导出失败/命令不可用
+            or unchecked((int)0x800A1066);                   // Word：命令失败（导出时偶发）
     }
 
     private static bool IsPasswordError(COMException ex)

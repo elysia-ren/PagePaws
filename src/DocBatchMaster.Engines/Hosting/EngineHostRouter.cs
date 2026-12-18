@@ -77,6 +77,39 @@ public sealed class EngineHostRouter : IFileParallelism, IDisposable
         return lines;
     }
 
+    /// <summary>当前各通道实际宿主进程的 PID（只读快照，不启动进程）。压测按这些 PID 采样真实工作负载。</summary>
+    public IReadOnlyList<int> RunningHostProcessIds()
+    {
+        lock (_gate)
+        {
+            return _clients.Values
+                .Select(client => client.IsRunning ? client.HostProcessId : null)
+                .Where(pid => pid is not null)
+                .Select(pid => pid!.Value)
+                .Distinct()
+                .ToList();
+        }
+    }
+
+    /// <summary>各通道引擎当前报告的进程 PID（只读快照；未启动的通道不包含在内）。</summary>
+    public async Task<IReadOnlyList<int>> EngineProcessIdsAsync(CancellationToken token = default)
+    {
+        List<EngineHostClient> clients;
+        lock (_gate) clients = _clients.Values.ToList();
+        var pids = new List<int>();
+        foreach (var client in clients)
+        {
+            if (!client.IsRunning) continue;
+            try
+            {
+                var info = await client.GetEngineInfoAsync(token).ConfigureAwait(false);
+                if (info.ProcessId > 0) pids.Add(info.ProcessId);
+            }
+            catch (Exception) { /* 通道刚好启动/退出，忽略这一轮采样 */ }
+        }
+        return pids.Distinct().ToList();
+    }
+
     public bool TryGetUsableEngine(out EngineSelection selection, out string reason)
     {
         selection = GetSelection();

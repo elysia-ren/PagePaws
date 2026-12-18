@@ -214,6 +214,20 @@ public sealed class ProcessorIntegrationTests(EngineTestFixture engine)
         var bytes = File.ReadAllBytes(result.OutputFilePath!);
         Assert.True(bytes.Length > 1000);
         Assert.Equal("%PDF", Encoding.ASCII.GetString(bytes, 0, 4));
+        AssertPdfIsComplete(bytes);
+    }
+
+    /// <summary>不只检查 %PDF 头：版本行、对象结构、交叉引用/对象流与 %%EOF 结尾都必须存在。</summary>
+    private static void AssertPdfIsComplete(byte[] bytes)
+    {
+        var text = Encoding.Latin1.GetString(bytes);
+        Assert.Matches(@"^%PDF-1\.\d", text);
+        Assert.Contains(" obj", text);
+        Assert.True(text.Contains("xref", StringComparison.Ordinal) || text.Contains("/ObjStm", StringComparison.Ordinal),
+            "PDF 缺少交叉引用表或对象流");
+        Assert.Contains("%%EOF", text.TrimEnd('\0', '\r', '\n', ' '));
+        // Catalog 可能写成 /Type/Catalog 或 /Type /Catalog，中间可能有空白
+        Assert.Matches(@"/Type\s*/Catalog", text);
     }
 
     [Fact]

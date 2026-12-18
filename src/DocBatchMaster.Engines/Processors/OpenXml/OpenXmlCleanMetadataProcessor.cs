@@ -28,7 +28,7 @@ public sealed class CleanMetadataOptions
 public sealed class OpenXmlCleanMetadataProcessor : FileProcessorBase<CleanMetadataOptions>, IFileParallelism
 {
     /// <summary>OpenXML 处理器无共享可变状态，可按文件并行；实际并行度由调度器取所有步骤的最小值。</summary>
-    public int ParallelFileCount => Environment.ProcessorCount;
+    public int ParallelFileCount => OpenXmlParallelism.Default;
 
     private static readonly string[] PrivacyElementNames = ["Company", "Manager", "HyperlinkBase", "Template"];
 

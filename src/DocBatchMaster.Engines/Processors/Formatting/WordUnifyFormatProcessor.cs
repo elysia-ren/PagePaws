@@ -38,7 +38,8 @@ public sealed class UnifyFormatOptions
 /// <summary>
 /// 统一正文与表格段落的字体（中西文分开设置）、字号、首行缩进与行距；标题样式可跳过。
 /// 性能要点：Word 自动化的瓶颈是跨进程 COM 往返（实测 8 页 65 段逐段落读格式要 1–4 秒），
-/// 因此默认走“整篇 Range 一次设置、标题段落之后恢复”的快路径，只在极少数场景退回逐段落处理。
+/// 因此把正文按标题位置切成若干连续区间，每个区间用一次 Range 设置；标题从不被写入，
+/// 也就不需要“先改再恢复”，混合 Run 的标题格式天然保持原样。
 /// </summary>
 public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBase<UnifyFormatOptions>
 {
@@ -74,67 +75,14 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
     {
         var trackRevisions = WordFormattingRunner.ReadTrackRevisions(doc);
         var content = rcws.Use(doc.Content);
+        var contentStart = content.Start;
+        var contentEnd = content.End;
 
-        // 快路径：默认同时处理正文和表格。一次整篇 Range 设置，再恢复标题段落原格式。
-        if (options.ApplyToTables)
-        {
-            var headings = new List<HeadingSnapshot>();
-            var nonHeadingNeedsChange = false;
-            var allParagraphs = rcws.Use(doc.Content.Paragraphs);
-            var totalParagraphs = allParagraphs.Count;
-            for (var i = 1; i <= totalParagraphs; i++)
-            {
-                token.ThrowIfCancellationRequested();
-                Word.Paragraph paragraph;
-                try { paragraph = rcws.Use(allParagraphs[i]); }
-                catch (COMException) { continue; }
-                bool isHeading;
-                try { isHeading = (int)paragraph.OutlineLevel < (int)Word.WdOutlineLevel.wdOutlineLevelBodyText; }
-                catch (COMException) { isHeading = false; }
-                if (isHeading)
-                {
-                    if (!options.SkipHeadingStyles) continue;
-                    try
-                    {
-                        var snapshot = HeadingSnapshot.Capture(rcws, rcws.Use(paragraph.Range), options);
-                        if (snapshot is not null) headings.Add(snapshot);
-                    }
-                    catch (COMException) { }
-                    continue;
-                }
-                if (nonHeadingNeedsChange) continue;        // 已经确定要改，继续只收集标题快照
-                try
-                {
-                    var range = rcws.Use(paragraph.Range);
-                    var text = range.Text ?? string.Empty;
-                    if (text.TrimEnd('\r', '\a', '\x07').Length == 0) continue;
-                    nonHeadingNeedsChange = NeedsChange(rcws, range, options);
-                }
-                catch (COMException) { }
-            }
-            var nonHeadingCount = Math.Max(0, totalParagraphs - headings.Count);
-            var needsChange = headings.Count == 0 && totalParagraphs <= 0
-                ? RangeNeedsChange(rcws, content, options)
-                : nonHeadingNeedsChange;
-            if (!needsChange)
-            {
-                return WordFormattingRunner.Finish(
-                    doc, false, string.Empty, "段落格式已符合要求，文件未改动", context, trackRevisions);
-            }
-
-            ApplyToRange(rcws, content, options);
-            foreach (var heading in headings) heading.Restore(rcws, doc);
-            var note = headings.Count > 0 ? $"（跳过 {headings.Count} 个标题段落）" : string.Empty;
-            _ = nonHeadingCount;
-            return WordFormattingRunner.Finish(
-                doc, true, $"已统一 {Math.Max(1, nonHeadingCount)} 个段落的格式{note}", string.Empty, context, trackRevisions);
-        }
-
-        // 慢路径（仅当用户关闭“处理表格”时）：逐段落处理正文，跳过标题与表格内段落。
-        var changed = 0;
-        var skippedHeadings = 0;
+        // 一次遍历段落实体，只读大纲级别，得到需要保护的标题区间；其余工作全部是区间级的少量 COM 调用。
+        var protectedRanges = new List<(int Start, int End)>();
         var paragraphs = rcws.Use(content.Paragraphs);
         var count = paragraphs.Count;
+        var headingCount = 0;
         for (var i = 1; i <= count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -144,87 +92,69 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
             bool isHeading;
             try { isHeading = (int)paragraph.OutlineLevel < (int)Word.WdOutlineLevel.wdOutlineLevelBodyText; }
             catch (COMException) { isHeading = false; }
-            if (isHeading) { skippedHeadings++; continue; }
-            Word.Range range;
-            try { range = rcws.Use(paragraph.Range); }
-            catch (COMException) { continue; }
-            string text;
-            try { text = range.Text ?? string.Empty; }
-            catch (COMException) { continue; }
-            if (text.TrimEnd('\r', '\a', '\x07').Length == 0) continue;
-            if (InTable(range)) continue;
-            try
+            if (!isHeading)
             {
-                if (!RangeNeedsChange(rcws, range, options)) continue;
-                ApplyToRange(rcws, range, options);
-                changed++;
+                if (!options.ApplyToTables)
+                {
+                    try
+                    {
+                        var range = rcws.Use(paragraph.Range);
+                        if (InTable(range)) { protectedRanges.Add((range.Start, range.End)); }
+                    }
+                    catch (COMException) { }
+                }
+                continue;
             }
-            catch (COMException) { }
-        }
-        var message = $"已统一 {changed} 个段落的格式" + (skippedHeadings > 0 ? $"（跳过 {skippedHeadings} 个标题段落）" : string.Empty);
-        return WordFormattingRunner.Finish(
-            doc, changed > 0, message, "段落格式已符合要求，文件未改动", context, trackRevisions);
-    }
 
-    private static int CountParagraphs(ComScope rcws, Word.Range range)
-    {
-        try { return rcws.Use(range.Paragraphs).Count; }
-        catch (COMException) { return 1; }
-    }
-
-    private static bool RangeNeedsChange(ComScope rcws, Word.Range range, UnifyFormatOptions options)
-    {
-        try { return NeedsChange(rcws, range, options); }
-        catch (COMException) { return true; }       // 读不到就按需要改处理，交给写入阶段再定
-    }
-
-    /// <summary>有标题时：只要找到一个非标题段落不符合就直接返回 true，不必扫描全部段落。</summary>
-    private static bool AnyNonHeadingNeedsChange(ComScope rcws, Word.Document doc, UnifyFormatOptions options, CancellationToken token)
-    {
-        var paragraphs = rcws.Use(doc.Content.Paragraphs);
-        var count = paragraphs.Count;
-        for (var i = 1; i <= count; i++)
-        {
-            token.ThrowIfCancellationRequested();
-            Word.Paragraph paragraph;
-            try { paragraph = rcws.Use(paragraphs[i]); }
-            catch (COMException) { continue; }
+            headingCount++;
+            if (!options.SkipHeadingStyles) continue;      // 用户明确要求标题也参与统一
             try
             {
-                if ((int)paragraph.OutlineLevel < (int)Word.WdOutlineLevel.wdOutlineLevelBodyText) continue;
                 var range = rcws.Use(paragraph.Range);
-                var text = range.Text ?? string.Empty;
-                if (text.TrimEnd('\r', '\a', '\x07').Length == 0) continue;
-                if (NeedsChange(rcws, range, options)) return true;
+                protectedRanges.Add((range.Start, range.End));
             }
             catch (COMException) { }
         }
-        return false;
+        protectedRanges.Sort((a, b) => a.Start.CompareTo(b.Start));
+
+        // 逐区间：先判断是否需要改（读），需要时才写；没有需要改的区间时完全不保存。
+        var changedSegments = 0;
+        var start = contentStart;
+        foreach (var (protectedStart, protectedEnd) in protectedRanges.Append((contentEnd, contentEnd)))
+        {
+            if (protectedStart > start)
+                changedSegments += ProcessSegment(rcws, doc, start, protectedStart, options, token) ? 1 : 0;
+            start = Math.Max(start, protectedEnd);
+        }
+        if (start < contentEnd)
+            changedSegments += ProcessSegment(rcws, doc, start, contentEnd, options, token) ? 1 : 0;
+
+        var headingNote = options.SkipHeadingStyles && headingCount > 0 ? $"（跳过 {headingCount} 个标题段落）" : string.Empty;
+        var message = changedSegments > 0
+            ? $"已统一段落格式{headingNote}"
+            : $"段落格式已符合要求{headingNote}，文件未改动";
+        return WordFormattingRunner.Finish(
+            doc, changedSegments > 0, message, "段落格式已符合要求，文件未改动", context, trackRevisions);
     }
 
-    private static List<HeadingSnapshot> CaptureHeadings(ComScope rcws, Word.Document doc, UnifyFormatOptions options, CancellationToken token)
+    /// <summary>处理 [start, end) 区间；返回是否真的写入。</summary>
+    private static bool ProcessSegment(
+        ComScope rcws, Word.Document doc, int start, int end, UnifyFormatOptions options, CancellationToken token)
     {
-        var result = new List<HeadingSnapshot>();
-        var paragraphs = rcws.Use(doc.Content.Paragraphs);
-        var count = paragraphs.Count;
-        for (var i = 1; i <= count; i++)
+        token.ThrowIfCancellationRequested();
+        Word.Range range;
+        try { range = rcws.Use(doc.Range(start, end)); }
+        catch (COMException) { return false; }
+        bool needsChange;
+        try { needsChange = NeedsChange(rcws, range, options); }
+        catch (COMException) { needsChange = true; }     // 读不到就尝试写，由写入阶段再决定
+        if (!needsChange) return false;
+        try
         {
-            token.ThrowIfCancellationRequested();
-            Word.Paragraph paragraph;
-            try { paragraph = rcws.Use(paragraphs[i]); }
-            catch (COMException) { continue; }
-            bool isHeading;
-            try { isHeading = (int)paragraph.OutlineLevel < (int)Word.WdOutlineLevel.wdOutlineLevelBodyText; }
-            catch (COMException) { isHeading = false; }
-            if (!isHeading) continue;
-            try
-            {
-                var snapshot = HeadingSnapshot.Capture(rcws, rcws.Use(paragraph.Range), options);
-                if (snapshot is not null) result.Add(snapshot);
-            }
-            catch (COMException) { }
+            ApplyToRange(rcws, range, options);
+            return true;
         }
-        return result;
+        catch (COMException) { return false; }
     }
 
     private static bool NeedsChange(ComScope rcws, Word.Range range, UnifyFormatOptions options)
@@ -288,73 +218,5 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
     {
         try { return Convert.ToBoolean(range.Information[Word.WdInformation.wdWithInTable]); }
         catch (Exception ex) when (ex is COMException or InvalidCastException or FormatException) { return true; }
-    }
-
-    /// <summary>记录标题段落原有的字体/段落格式；整篇设置后按记录恢复，标题内容不受影响。</summary>
-    private sealed class HeadingSnapshot
-    {
-        private readonly int _start, _end;
-        private readonly string? _farEast, _ascii;
-        private readonly float _size;
-        private readonly float _indent;
-        private readonly int _lineRule;
-        private readonly float _lineSpacing, _spaceBefore, _spaceAfter;
-        private readonly int _alignment;
-        private readonly bool _hasSize, _hasIndent, _hasLine, _hasBefore, _hasAfter, _hasAlignment;
-
-        private HeadingSnapshot(int start, int end, string? farEast, string? ascii, bool hasSize, float size,
-            bool hasIndent, float indent, bool hasLine, int lineRule, float lineSpacing,
-            bool hasBefore, float spaceBefore, bool hasAfter, float spaceAfter, bool hasAlignment, int alignment)
-        {
-            _start = start; _end = end; _farEast = farEast; _ascii = ascii;
-            _hasSize = hasSize; _size = size; _hasIndent = hasIndent; _indent = indent;
-            _hasLine = hasLine; _lineRule = lineRule; _lineSpacing = lineSpacing;
-            _hasBefore = hasBefore; _spaceBefore = spaceBefore; _hasAfter = hasAfter; _spaceAfter = spaceAfter;
-            _hasAlignment = hasAlignment; _alignment = alignment;
-        }
-
-        public static HeadingSnapshot? Capture(ComScope rcws, Word.Range range, UnifyFormatOptions options)
-        {
-            try
-            {
-                var font = rcws.Use(range.Font);
-                var format = rcws.Use(range.ParagraphFormat);
-                return new HeadingSnapshot(
-                    range.Start, range.End,
-                    !string.IsNullOrWhiteSpace(options.FontNameFarEast) ? (string)font.NameFarEast : null,
-                    !string.IsNullOrWhiteSpace(options.FontNameAscii) ? (string)font.NameAscii : null,
-                    options.FontSize > 0, options.FontSize > 0 ? (float)font.Size : 0,
-                    options.FirstLineIndentChars > 0, options.FirstLineIndentChars > 0 ? (float)format.CharacterUnitFirstLineIndent : 0,
-                    options.LineSpacingMultiple > 0, options.LineSpacingMultiple > 0 ? (int)format.LineSpacingRule : 0,
-                    options.LineSpacingMultiple > 0 ? (float)format.LineSpacing : 0,
-                    options.SpaceBefore > 0, options.SpaceBefore > 0 ? (float)format.SpaceBefore : 0,
-                    options.SpaceAfter > 0, options.SpaceAfter > 0 ? (float)format.SpaceAfter : 0,
-                    DesiredAlignment(options.Alignment) is not null, DesiredAlignment(options.Alignment) is not null ? (int)format.Alignment : 0);
-            }
-            catch (COMException) { return null; }
-        }
-
-        public void Restore(ComScope rcws, Word.Document doc)
-        {
-            try
-            {
-                var range = rcws.Use(doc.Range(_start, _end));
-                var font = rcws.Use(range.Font);
-                if (_farEast is not null) font.NameFarEast = _farEast;
-                if (_ascii is not null) font.NameAscii = _ascii;
-                if (_hasSize) font.Size = _size;
-                var format = rcws.Use(range.ParagraphFormat);
-                if (_hasIndent) format.CharacterUnitFirstLineIndent = _indent;
-                if (_hasLine)
-                {
-                    format.LineSpacingRule = (Word.WdLineSpacing)_lineRule;
-                    if ((Word.WdLineSpacing)_lineRule == Word.WdLineSpacing.wdLineSpaceMultiple) format.LineSpacing = _lineSpacing;
-                }
-                if (_hasBefore) format.SpaceBefore = _spaceBefore;
-                if (_hasAfter) format.SpaceAfter = _spaceAfter;
-                if (_hasAlignment) format.Alignment = (Word.WdParagraphAlignment)_alignment;
-            }
-            catch (COMException) { /* 个别标题无法恢复时保留已统一格式，不影响其他段落 */ }
-        }
     }
 }

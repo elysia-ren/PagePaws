@@ -135,4 +135,78 @@ public sealed class M3UnifyFormatTests(EngineTestFixture engine)
         Assert.Equal(2, heading.UnitIndent, 2);
         Assert.Equal(1, heading.SpacingRule);
     }
+
+    [Fact]
+    public async Task UnifyFormat_ProcessesHeadingWhenOnlyTheHeadingNeedsChange()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = BuildSample(engine, folder);
+        var processor = (IFileProcessor)engine.UnifyFormat;
+        // 第一遍让正文符合默认目标格式（标题被跳过）
+        var first = await processor.ExecuteAsync(new UnifyFormatOptions(), Context(path), CancellationToken.None);
+        Assert.True(first.IsSuccess, first.Message);
+        var headingBefore = ReadParagraphs(engine, path)[1];
+        Assert.NotEqual("宋体", headingBefore.FarEast);
+
+        // 第二遍：正文已经符合，只有标题不符合；关闭“跳过标题”后必须处理标题，不能报“已符合要求”。
+        var second = await processor.ExecuteAsync(
+            new UnifyFormatOptions { SkipHeadingStyles = false }, Context(path), CancellationToken.None);
+
+        Assert.True(second.IsSuccess, second.Message);
+        Assert.DoesNotContain("文件未改动", second.Message);
+        var headingAfter = ReadParagraphs(engine, path)[1];
+        Assert.Equal("宋体", headingAfter.FarEast);
+        Assert.Equal(12, headingAfter.Size, 2);
+    }
+
+    [Fact]
+    public async Task UnifyFormat_KeepsEveryRunOfAMixedFormattingHeadingIntact()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "mixed-heading.docx");
+        EngineDocBuilder.Build(engine.Host, path, doc =>
+        {
+            doc.Content.Text = "正文段落。\r1 混合标题 结束\r正文第二段。";
+            dynamic heading = doc.Paragraphs[2];
+            heading.Style = -2;                      // wdStyleHeading1
+            dynamic range = heading.Range;
+            // 标题拆成三个格式不同的 Run：编号黑体16、中间默认、结尾楷体14
+            dynamic first = range.Duplicate;
+            first.Start = range.Start; first.End = range.Start + 2;
+            first.Font.NameFarEast = "黑体"; first.Font.Size = 16;
+            dynamic third = range.Duplicate;
+            third.Start = range.End - 3; third.End = range.End - 1;
+            third.Font.NameFarEast = "楷体"; third.Font.Size = 14;
+        });
+        var before = ReadRunFormats(engine, path, paragraphIndex: 1);
+        Assert.True(before.Select(r => (r.FarEast, r.Size)).Distinct().Count() >= 2);
+
+        var result = await ((IFileProcessor)engine.UnifyFormat).ExecuteAsync(
+            new UnifyFormatOptions(), Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        var after = ReadRunFormats(engine, path, paragraphIndex: 1);
+        Assert.Equal(before, after);
+    }
+
+    private sealed record RunFormat(string Text, string FarEast, double Size);
+
+    private static List<RunFormat> ReadRunFormats(EngineTestFixture engine, string path, int paragraphIndex)
+        => EngineDocBuilder.Inspect(engine.Host, path, doc =>
+        {
+            var result = new List<RunFormat>();
+            // Range.Runs 在旧互操作类型里不存在，用 Range.Words 逐词读取格式（老版本 Word/WPS 都支持）
+            dynamic words = doc.Paragraphs[paragraphIndex + 1].Range.Words;
+            for (var i = 1; i <= (int)words.Count; i++)
+            {
+                dynamic word = words[i];
+                dynamic font = word.Font;
+                result.Add(new RunFormat((string)word.Text, (string)font.NameFarEast, Convert.ToDouble(font.Size)));
+            }
+            return result;
+        });
 }

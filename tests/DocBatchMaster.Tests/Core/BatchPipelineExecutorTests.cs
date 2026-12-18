@@ -316,6 +316,127 @@ public sealed class BatchPipelineExecutorTests
         Assert.Equal(produced, Assert.Single(summary.Results).FinalPath);
     }
 
+    // ---- 并行调度（多 Worker） ----
+
+    [Fact]
+    public async Task ParallelRunNeverExceedsDeclaredLanesAndProcessesEveryFile()
+    {
+        using var folder = new TempFolder().Create();
+        for (var i = 0; i < 12; i++) folder.File($"f{i}.docx");
+        var current = 0;
+        var peak = 0;
+        var processor = new FakeProcessor("t.par", _ =>
+        {
+            var now = Interlocked.Increment(ref current);
+            InterlockedMax(ref peak, now);
+            Thread.Sleep(20);
+            Interlocked.Decrement(ref current);
+            return ProcessResult.Ok("done");
+        }) { ParallelFileCount = 3 };
+
+        var summary = await Run(folder, [Step(processor)]);
+
+        Assert.Equal(12, summary.CountOf(FileOutcome.Success));
+        Assert.InRange(Volatile.Read(ref peak), 2, 3);     // 确实并行，但绝不超过 3
+    }
+
+    [Fact]
+    public async Task ParallelRunKeepsEachFilesStepOrderWithoutInterleaving()
+    {
+        using var folder = new TempFolder().Create();
+        for (var i = 0; i < 8; i++) folder.File($"s{i}.docx");
+        var events = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        FakeProcessor Make(string name, string tag) => new(name, context =>
+        {
+            events.Enqueue($"{tag}:{Path.GetFileName(context.WorkingPath)}");
+            Thread.Sleep(5);
+            return ProcessResult.Ok("done");
+        }) { ParallelFileCount = 4 };
+
+        var summary = await Run(folder, [Step(Make("t.first", "A")), Step(Make("t.second", "B"))]);
+
+        Assert.Equal(8, summary.CountOf(FileOutcome.Success));
+        var list = events.ToArray().ToList();
+        foreach (var file in Directory.GetFiles(folder.FullPath, "s*.docx").Select(Path.GetFileName))
+        {
+            var a = list.IndexOf($"A:{file}");
+            var b = list.IndexOf($"B:{file}");
+            Assert.True(a >= 0 && b > a, $"{file} 的步骤顺序错乱：A={a} B={b}");
+        }
+    }
+
+    [Fact]
+    public async Task ParallelRunContinuesOtherFilesWhenOneFileFails()
+    {
+        using var folder = new TempFolder().Create();
+        for (var i = 0; i < 6; i++) folder.File($"m{i}.docx");
+        var counter = 0;
+        var processor = new FakeProcessor("t.mixed", _ =>
+        {
+            var n = Interlocked.Increment(ref counter);
+            if (n == 3) throw new InvalidOperationException("第三个文件坏了");
+            Thread.Sleep(5);
+            return ProcessResult.Ok("done");
+        }) { ParallelFileCount = 3 };
+
+        var summary = await Run(folder, [Step(processor)]);
+
+        Assert.Equal(6, summary.Results.Count);
+        Assert.Equal(1, summary.CountOf(FileOutcome.Failed));
+        Assert.Equal(5, summary.CountOf(FileOutcome.Success));
+    }
+
+    [Fact]
+    public async Task ParallelRunHonoursMidBatchCancellation()
+    {
+        using var folder = new TempFolder().Create();
+        for (var i = 0; i < 10; i++) folder.File($"c{i}.docx");
+        using var cts = new CancellationTokenSource();
+        var started = 0;
+        var processor = new FakeProcessor("t.cancelpar", _ =>
+        {
+            if (Interlocked.Increment(ref started) == 2) cts.Cancel();
+            Thread.Sleep(10);
+            return ProcessResult.Ok("done");
+        }) { ParallelFileCount = 2 };
+
+        var summary = await Run(folder, [Step(processor)], token: cts.Token);
+
+        Assert.True(summary.WasCancelled);
+        Assert.Equal(10, summary.Results.Count);
+        Assert.True(summary.CountOf(FileOutcome.Cancelled) > 0);
+        Assert.True(started <= 4, $"取消后不应继续开工：started={started}");
+    }
+
+    [Fact]
+    public async Task ParallelismFallsBackToSerialWhenAnyStepDoesNotDeclareIt()
+    {
+        using var folder = new TempFolder().Create();
+        for (var i = 0; i < 4; i++) folder.File($"x{i}.docx");
+        var current = 0;
+        var peak = 0;
+        void Record()
+        {
+            var now = Interlocked.Increment(ref current);
+            InterlockedMax(ref peak, now);
+            Thread.Sleep(10);
+            Interlocked.Decrement(ref current);
+        }
+        var parallel = new FakeProcessor("t.p", _ => { Record(); return ProcessResult.Ok("done"); }) { ParallelFileCount = 4 };
+        var serial = new FakeProcessor("t.s", _ => { Record(); return ProcessResult.Ok("done"); });   // 未声明并行
+
+        await Run(folder, [Step(parallel), Step(serial)]);
+
+        Assert.Equal(1, Volatile.Read(ref peak));
+    }
+
+    private static void InterlockedMax(ref int target, int value)
+    {
+        int seen;
+        while (value > (seen = Volatile.Read(ref target)))
+            Interlocked.CompareExchange(ref target, value, seen);
+    }
+
     // ---- 取消 ----
 
     [Fact]

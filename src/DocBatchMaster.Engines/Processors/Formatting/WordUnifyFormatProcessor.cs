@@ -92,26 +92,36 @@ public sealed class WordUnifyFormatProcessor(WordComHost host) : FileProcessorBa
             bool isHeading;
             try { isHeading = (int)paragraph.OutlineLevel < (int)Word.WdOutlineLevel.wdOutlineLevelBodyText; }
             catch (COMException) { isHeading = false; }
-            if (!isHeading)
+            // 两项设置互不覆盖：先看“不处理表格”（不管是不是标题），再看“跳过标题”。
+            int paragraphStart = 0, paragraphEnd = 0;
+            var haveRange = false;
+            if (!options.ApplyToTables)
             {
-                if (!options.ApplyToTables)
+                try
                 {
-                    try
-                    {
-                        var range = rcws.Use(paragraph.Range);
-                        if (InTable(range)) { protectedRanges.Add((range.Start, range.End)); }
-                    }
-                    catch (COMException) { }
+                    var range = rcws.Use(paragraph.Range);
+                    if (InTable(range)) { protectedRanges.Add((range.Start, range.End)); continue; }
+                    paragraphStart = range.Start;
+                    paragraphEnd = range.End;
+                    haveRange = true;
                 }
-                continue;
+                catch (COMException) { }
             }
+            if (!isHeading) continue;
 
             headingCount++;
             if (!options.SkipHeadingStyles) continue;      // 用户明确要求标题也参与统一
             try
             {
-                var range = rcws.Use(paragraph.Range);
-                protectedRanges.Add((range.Start, range.End));
+                if (haveRange)
+                {
+                    protectedRanges.Add((paragraphStart, paragraphEnd));
+                }
+                else
+                {
+                    var range = rcws.Use(paragraph.Range);
+                    protectedRanges.Add((range.Start, range.End));
+                }
             }
             catch (COMException) { }
         }

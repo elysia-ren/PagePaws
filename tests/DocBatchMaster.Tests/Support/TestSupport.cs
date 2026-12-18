@@ -107,6 +107,23 @@ internal sealed class FakeProcessor(string id, Func<FileContext, ProcessResult> 
     public int Calls => Volatile.Read(ref _calls);
 }
 
+/// <summary>完全没有实现 IFileParallelism 的处理器：用于验证调度器真正退回串行。</summary>
+internal sealed class NonParallelProcessor(string id, Action onCall) : FileProcessorBase<FakeOptions>
+{
+    public override string Id => id;
+    public override string Name => id;
+    public override string Category => "测试";
+    public override string Description => string.Empty;
+    public override IReadOnlySet<string> SupportedExtensions { get; } =
+        new HashSet<string>([".docx", ".pdf"], StringComparer.OrdinalIgnoreCase);
+
+    protected override Task<ProcessResult> ExecuteAsync(FakeOptions options, FileContext context, CancellationToken token)
+    {
+        onCall();
+        return Task.FromResult(ProcessResult.Ok("done"));
+    }
+}
+
 /// <summary>同步记录进度的 IProgress，避免 Progress&lt;T&gt; 的异步回调让断言不稳定。</summary>
 internal sealed class RecordingProgress : IProgress<BatchProgress>
 {

@@ -423,9 +423,9 @@ public sealed class BatchPipelineExecutorTests
             Interlocked.Decrement(ref current);
         }
         var parallel = new FakeProcessor("t.p", _ => { Record(); return ProcessResult.Ok("done"); }) { ParallelFileCount = 4 };
-        var serial = new FakeProcessor("t.s", _ => { Record(); return ProcessResult.Ok("done"); });   // 未声明并行
+        var serial = new NonParallelProcessor("t.s", Record);   // 真正没有实现 IFileParallelism
 
-        await Run(folder, [Step(parallel), Step(serial)]);
+        await Run(folder, [new PipelineStep(parallel, new FakeOptions()), new PipelineStep(serial, new FakeOptions())]);
 
         Assert.Equal(1, Volatile.Read(ref peak));
     }

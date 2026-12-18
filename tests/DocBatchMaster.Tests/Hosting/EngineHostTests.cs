@@ -285,6 +285,28 @@ public sealed class EngineHostTests
     }
 
     [Fact]
+    public void Router_LaneForFileIsStableAcrossManyPathsBeyondAnyCacheLimit()
+    {
+        using var router = new EngineHostRouter { Lanes = 4 };
+        var paths = Enumerable.Range(0, 10_000).Select(i => $@"C:\输入\组{i % 7}\doc_{i}.docx").ToList();
+        var first = paths.Select(router.LaneForFile).ToList();
+        // 再查一遍：即使中间插入了远超 4096 的其它路径，也不能改变已有文件的通道。
+        _ = Enumerable.Range(0, 10_000).Select(i => router.LaneForFile($@"D:\其它\other_{i}.docx")).ToList();
+        var second = paths.Select(router.LaneForFile).ToList();
+
+        Assert.Equal(first, second);
+        Assert.All(first, lane => Assert.InRange(lane, 0, 3));
+        Assert.True(first.Distinct().Count() > 1, "哈希应把文件分散到多条通道");
+    }
+
+    [Fact]
+    public void Router_SingleLaneAlwaysUsesLaneZero()
+    {
+        using var router = new EngineHostRouter();
+        Assert.Equal(0, router.LaneForFile(@"C:\a\b.docx"));
+    }
+
+    [Fact]
     public async Task Client_CancelDuringRequestWaitsForHostInsteadOfReportingTooEarly()
     {
         using var folder = new TempFolder().Create();

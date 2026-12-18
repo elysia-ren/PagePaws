@@ -18,8 +18,6 @@ public sealed class EngineHostRouter : IFileParallelism, IDisposable
     private readonly string? _hostDirectoryOverride;
     private readonly Func<EngineProbeResult> _probe;
     private readonly Dictionary<(EngineBitness Bitness, int Slot), EngineHostClient> _clients = new();
-    private readonly Dictionary<EngineBitness, int> _nextSlot = new();
-    private readonly Dictionary<string, int> _fileLanes = new(StringComparer.OrdinalIgnoreCase);
     private int _lanes = 1;
     private bool _disposed;
 
@@ -148,18 +146,30 @@ public sealed class EngineHostRouter : IFileParallelism, IDisposable
     /// 同一个文件的所有步骤固定走同一条通道（按源文件路径做亲和），这样多步骤链的中间产物始终由同一引擎实例处理，
     /// 不同文件之间按轮询分摊到各通道。单通道时恒为 0。
     /// </summary>
+    /// <summary>
+    /// 同一个文件的所有步骤固定走同一条通道。通道由规范化路径的稳定哈希决定，而不是轮询 + 有上限的缓存：
+    /// 缓存被清空时（超过 4096 个文件）原本的映射会丢失，长批次里同一文件可能换到别的通道。
+    /// 哈希映射不需要保存任何状态，也保证同一路径在整个 Router 生命周期内总是同一条通道。单通道时恒为 0。
+    /// </summary>
     private int PickSlotForFile(EngineBitness bitness, string fileKey)
     {
         if (_lanes <= 1 || string.IsNullOrEmpty(fileKey)) return 0;
-        lock (_gate)
+        return StableHash(fileKey) % _lanes;
+    }
+
+    /// <summary>测试用：查询某个源文件会分配到哪条通道。</summary>
+    internal int LaneForFile(string fileKey) => PickSlotForFile(EngineBitness.X64, fileKey);
+
+    /// <summary>FNV-1a 32 位哈希：跨进程、跨运行稳定（string.GetHashCode 每次启动都不同）。</summary>
+    private static int StableHash(string value)
+    {
+        var hash = 2166136261u;
+        foreach (var ch in value)
         {
-            if (_fileLanes.TryGetValue(fileKey, out var assigned)) return assigned;
-            if (_fileLanes.Count > 4096) _fileLanes.Clear();      // 长期运行不无限增长
-            _nextSlot.TryGetValue(bitness, out var current);
-            _nextSlot[bitness] = (current + 1) % _lanes;
-            _fileLanes[fileKey] = current;
-            return current;
+            hash ^= char.ToLowerInvariant(ch);
+            hash *= 16777619u;
         }
+        return (int)(hash & 0x7FFFFFFF);
     }
 
     public async Task<EngineHostResponse> GetEngineInfoAsync(EngineBitness bitness, CancellationToken token = default)

@@ -44,7 +44,7 @@
 |---|---|
 | `result` | 处理器执行完成：`ok`/`skipped`/`message`/`outputFilePath` 对应 `ProcessResult` |
 | `progress` | 进度消息（目前是 `phase:"started"`；UI 客户端忽略不影响结果） |
-| `error` | 宿主/处理器异常：`error` 是给用户看的原因（如未知处理器、参数解析失败、引擎不可用） |
+| `error` | 宿主/处理器异常：`error` 是可以直接展示的原因（如未知处理器、参数解析失败、引擎不可用） |
 | `cancelled` | 执行被取消 |
 | `cancel_ack` | cancel 请求已受理（目标任务不存在也算 ok） |
 | `engine_info` | 返回 `product` / `version` / `processId`（实际启动的引擎信息） |

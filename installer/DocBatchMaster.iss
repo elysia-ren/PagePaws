@@ -6,7 +6,7 @@
 ; 再用管理员授权静默安装运行时，之后继续安装本程序。
 
 #define MyAppName "稿纸猫"
-#define MyAppVersion "0.3.6"
+#define MyAppVersion "0.3.7"
 #define MyAppPublisher "PagePaws"
 #define MyAppExeName "PagePaws.exe"
 #define SourceDir "..\publish\app"
@@ -28,7 +28,7 @@
 #endif
 #define DotNetUrl3 "https://dotnetcli.azureedge.net/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
 #define DotNetUrl4 "https://dotnetcli.blob.core.windows.net/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
-#define DotNetUrl5 "https://github.com/elysia-ren/PagePaws/releases/download/v0.3.6/windowsdesktop-runtime-10.0.16-win-x64.exe"
+#define DotNetUrl5 "https://github.com/elysia-ren/PagePaws/releases/download/v0.3.7/windowsdesktop-runtime-10.0.16-win-x64.exe"
 
 [Setup]
 AppId={{D6B5A0F4-4F7E-4D0A-9C3B-2A1E5B7C9D10}
@@ -84,7 +84,7 @@ function GetTickCount: DWORD; external 'GetTickCount@kernel32.dll stdcall';
 
 // 检测本机是否已安装 .NET 10 Desktop Runtime（WindowsDesktop.App 10.x）。
 // Inno Setup 是 32 位进程，HKLM\SOFTWARE 会被系统重定向到 WOW6432Node，
-// 官方 .NET 安装器把版本写在 32 位视图；同时检查 HKCU 以覆盖按用户安装的情况。
+// 官方 .NET 安装器把版本写在 32 位视图；同时检查 HKCU 以覆盖无需管理员的当前账户安装。
 function IsDotNet10DesktopInstalled: Boolean;
 var
   Names: TArrayOfString;
@@ -262,7 +262,7 @@ begin
       if DownloadPage.AbortedByUser then
       begin
         UserAborted := True;
-        Log('用户取消下载。');
+        Log('下载被取消。');
       end
       else if SlowAbort then
         Log('已放弃下载源 [' + SourceName + ']：速度过低。')

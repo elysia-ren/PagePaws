@@ -193,6 +193,55 @@ public sealed class M3UnifyFormatTests(EngineTestFixture engine)
         Assert.Equal(before, after);
     }
 
+    [Fact]
+    public async Task UnifyFormat_DoesNotTouchTableCellsEvenWhenTheyUseHeadingStyleAndHeadingsAreProcessed()
+    {
+        if (!engine.Available) return;
+
+        using var folder = new TempFolder().Create();
+        var path = Path.Combine(folder.FullPath, "table-heading.docx");
+        EngineDocBuilder.Build(engine.Host, path, doc =>
+        {
+            doc.Content.Text = "正文段落。\r";
+            dynamic tables = doc.Tables;
+            dynamic table = doc.Tables.Add(doc.Paragraphs[doc.Paragraphs.Count].Range, 2, 2);
+            table.Cell(1, 1).Range.Text = "表格里的标题";
+            dynamic cellParagraph = table.Cell(1, 1).Range.Paragraphs[1];
+            cellParagraph.Style = -2;                     // wdStyleHeading1：表格单元格里的标题级段落
+            table.Cell(2, 1).Range.Text = "表格正文";
+        });
+        var tableBefore = ReadTableCellFormats(engine, path);
+
+        var result = await ((IFileProcessor)engine.UnifyFormat).ExecuteAsync(
+            new UnifyFormatOptions { ApplyToTables = false, SkipHeadingStyles = false },
+            Context(path), CancellationToken.None);
+
+        Assert.True(result.IsSuccess, result.Message);
+        var tableAfter = ReadTableCellFormats(engine, path);
+        Assert.Equal(tableBefore, tableAfter);              // 表格内容完全不变
+        var body = ReadParagraphs(engine, path)[0];
+        Assert.Equal("宋体", body.FarEast);                 // 表格外的正文照常处理
+    }
+
+    private static List<RunFormat> ReadTableCellFormats(EngineTestFixture engine, string path)
+        => EngineDocBuilder.Inspect(engine.Host, path, doc =>
+        {
+            var result = new List<RunFormat>();
+            dynamic tables = doc.Tables;
+            for (var t = 1; t <= (int)tables.Count; t++)
+            {
+                dynamic table = tables[t];
+                for (var r = 1; r <= (int)table.Rows.Count; r++)
+                for (var c = 1; c <= (int)table.Columns.Count; c++)
+                {
+                    dynamic range = table.Cell(r, c).Range;
+                    dynamic font = range.Font;
+                    result.Add(new RunFormat((string)range.Text, (string)font.NameFarEast, Convert.ToDouble(font.Size)));
+                }
+            }
+            return result;
+        });
+
     private sealed record RunFormat(string Text, string FarEast, double Size);
 
     private static List<RunFormat> ReadRunFormats(EngineTestFixture engine, string path, int paragraphIndex)

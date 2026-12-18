@@ -38,6 +38,16 @@ public sealed class CorpusStressTests
         catch (Exception) { return null; }     // 进程可能刚好被回收
     }
 
+    private static bool IsProcessAlive(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (Exception) { return false; }
+    }
+
     private static string OutputDirectory => Environment.GetEnvironmentVariable("DBM_CORPUS_OUTPUT")
         ?? Path.Combine(FindRepoRoot(), "stress-output", "run-" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
 
@@ -132,7 +142,7 @@ public sealed class CorpusStressTests
         report.AppendLine($"- 步骤：{string.Join(" → ", steps.Select(s => s.Processor.Name))}");
         report.AppendLine($"- 并行通道：{engine.Router.Lanes}，各步声明并行度：{string.Join("/", steps.Select(s => (s.Processor as IFileParallelism)?.ParallelFileCount.ToString() ?? "串行"))}");
         report.AppendLine();
-        report.AppendLine("| 批次 | 文件数 | 耗时 | 成功 | 跳过 | 失败 | 取消 | 宿主工作集MB(前→后) | 宿主句柄(前→后) | 引擎工作集峰值MB | 引擎句柄峰值 | 引擎重启 |");
+        report.AppendLine("| 批次 | 文件数 | 耗时 | 成功 | 跳过 | 失败 | 取消 | 宿主峰值MB(运行中采样) | 宿主句柄峰值 | 引擎峰值MB(运行中采样) | 引擎句柄峰值 | 引擎PID变化 |");
         report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
 
         var failures = new List<string>();
@@ -143,21 +153,52 @@ public sealed class CorpusStressTests
         var totalFiles = 0;
         var beforeWord = Process.GetProcessesByName(IntPtr.Size == 8 ? "WINWORD" : "wps").Select(p => p.Id).ToHashSet();
         var startedAt = DateTime.Now;
-        var restartCount = 0;
+        var enginePidChanges = 0;
         var batchIndex = 0;
         var executor = new BatchPipelineExecutor();
         foreach (var chunk in Chunk(all, batchSize))
         {
             batchIndex++;
+            // 运行期间被动采样：只读双方已有的进程状态，不启动引擎、不排队任务。
+            var peakHostWorkingSet = 0L;
+            var peakHostHandles = 0;
+            var peakEngineWorkingSet = 0L;
+            var peakEngineHandles = 0;
+            var lastEnginePids = new HashSet<int>();
+            var pidChangesThisBatch = 0;
+            var sampling = true;
+            var sampler = Task.Run(async () =>
+            {
+                while (Volatile.Read(ref sampling))
+                {
+                    foreach (var pid in engine.Router.RunningHostProcessIds())
+                    {
+                        if (ReadMetricsOrNull(pid) is not { } m) continue;
+                        peakHostWorkingSet = Math.Max(peakHostWorkingSet, m.WorkingSet);
+                        peakHostHandles = Math.Max(peakHostHandles, m.Handles);
+                    }
+                    IReadOnlyList<int> enginePids = Array.Empty<int>();
+                    try { enginePids = await engine.Router.EngineProcessIdsAsync().ConfigureAwait(false); }
+                    catch (Exception) { }
+                    var current = enginePids.ToHashSet();
+                    if (lastEnginePids.Count > 0 && current.Count > 0 && !current.Overlaps(lastEnginePids)) pidChangesThisBatch++;
+                    if (current.Count > 0) lastEnginePids = current;
+                    foreach (var pid in enginePids)
+                    {
+                        if (ReadMetricsOrNull(pid) is not { } m) continue;
+                        peakEngineWorkingSet = Math.Max(peakEngineWorkingSet, m.WorkingSet);
+                        peakEngineHandles = Math.Max(peakEngineHandles, m.Handles);
+                    }
+                    await Task.Delay(500).ConfigureAwait(false);
+                }
+            });
             var stopwatch = Stopwatch.StartNew();
             var inputs = chunk.Select((path, i) => new BatchInput(path, Path.Combine($"b{batchIndex:000}", $"{i:00000}_{Path.GetFileName(path)}"))).ToList();
             var summary = await executor.ExecuteBatchAsync(inputs, steps, Path.Combine(outputDir, $"batch{batchIndex:000}"), null, CancellationToken.None);
             stopwatch.Stop();
-            // 采样真正执行批处理的路由器通道（而不是测试自己另开的 EngineHost 客户端）。
-            var hostPids = engine.Router.RunningHostProcessIds();
-            var enginePids = await engine.Router.EngineProcessIdsAsync();
-            var hostMetrics = hostPids.Select(ReadMetricsOrNull).Where(m => m is not null).Select(m => m!).ToList();
-            var engineMetrics = enginePids.Select(ReadMetricsOrNull).Where(m => m is not null).Select(m => m!).ToList();
+            Volatile.Write(ref sampling, false);
+            await sampler.ConfigureAwait(false);
+            enginePidChanges += pidChangesThisBatch;
             var success = summary.CountOf(FileOutcome.Success);
             var skipped = summary.CountOf(FileOutcome.Skipped);
             var failed = summary.CountOf(FileOutcome.Failed);
@@ -167,17 +208,18 @@ public sealed class CorpusStressTests
             totalSkipped += skipped;
             totalCancelled += cancelled;
             totalFiles += summary.Results.Count;
-            restartCount += summary.Results.Count(r => r.Message.Contains("宿主", StringComparison.Ordinal) && r.Outcome == FileOutcome.Failed);
             foreach (var f in summary.Results.Where(r => r.Outcome == FileOutcome.Failed).Take(20))
                 failures.Add($"batch{batchIndex:000} {f.Input.RelativePath}: {f.Message}");
             report.AppendLine($"| {batchIndex} | {summary.Results.Count} | {stopwatch.Elapsed.TotalSeconds:F1}s | {success} | {skipped} | {failed} | {cancelled} | "
-                + $"{hostMetrics.Count} 个宿主/{hostMetrics.Sum(m => m.WorkingSet) / 1048576.0:F0}MB | {hostMetrics.Sum(m => m.Handles)} | "
-                + $"{engineMetrics.Count} 个引擎/峰值 {engineMetrics.Select(m => m.WorkingSet).DefaultIfEmpty(0).Max() / 1048576.0:F0}MB | {engineMetrics.Select(m => m.Handles).DefaultIfEmpty(0).Max()} | {restartCount} |");
+                + $"{peakHostWorkingSet / 1048576.0:F0} | {peakHostHandles} | {peakEngineWorkingSet / 1048576.0:F0} | {peakEngineHandles} | {pidChangesThisBatch} |");
             File.WriteAllText(reportFile, report.ToString(), new UTF8Encoding(true));
             Console.WriteLine($"[{Tag}] batch {batchIndex}: {success}/{summary.Results.Count} ok, {failed} failed, {skipped} skipped, {stopwatch.Elapsed.TotalSeconds:F1}s");
         }
 
-        // 多通道时真正跑任务的是 fixture 路由器里的宿主：先释放它们，再检查是否残留（fixture 之后再次 Dispose 是幂等的）。
+        // 多通道时真正跑任务的是 fixture 路由器里的宿主：先记下本次测试创建的宿主和引擎 PID，
+        // 再释放并只检查这些 PID 是否残留（不按进程名检查整台机器，避免误判另一个正在运行的实例）。
+        var createdHostPids = engine.Router.RunningHostProcessIds().ToList();
+        var createdEnginePids = (await engine.Router.EngineProcessIdsAsync().ConfigureAwait(false)).ToList();
         engine.Router.Dispose();
         // 引擎进程退出是异步的（宿主关闭 COM 后 Word 可能还要几秒才真正退出），轮询最多 30 秒再下结论。
         var hostAliveAfterDispose = false;
@@ -185,14 +227,14 @@ public sealed class CorpusStressTests
         for (var attempt = 0; attempt < 30; attempt++)
         {
             await Task.Delay(1000);
-            hostAliveAfterDispose = Process.GetProcesses().Any(p => p.ProcessName is "EngineHost.x64" or "EngineHost.x86");
-            leftoverEngines = Process.GetProcessesByName(IntPtr.Size == 8 ? "WINWORD" : "wps").Select(p => p.Id).Where(id => !beforeWord.Contains(id)).ToList();
+            hostAliveAfterDispose = createdHostPids.Any(IsProcessAlive);
+            leftoverEngines = createdEnginePids.Where(IsProcessAlive).ToList();
             if (!hostAliveAfterDispose && leftoverEngines.Count == 0) break;
         }
         report.AppendLine();
         report.AppendLine($"- 结束时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}，总耗时：{(DateTime.Now - startedAt).TotalSeconds:F1}s");
-        report.AppendLine($"- 合计：{totalFiles} 个文件，成功 {totalSuccess}，失败 {totalFailed}，跳过 {totalSkipped}，取消 {totalCancelled}；引擎回收重启 {restartCount} 次");
-        report.AppendLine($"- 释放后宿主仍存活：{hostAliveAfterDispose}；新增残留引擎进程：{leftoverEngines.Count} {string.Join(",", leftoverEngines.Take(5))}");
+        report.AppendLine($"- 合计：{totalFiles} 个文件，成功 {totalSuccess}，失败 {totalFailed}，跳过 {totalSkipped}，取消 {totalCancelled}；引擎 PID 变化（真实重启）{enginePidChanges} 次");
+        report.AppendLine($"- 释放后本次测试创建的宿主仍存活：{hostAliveAfterDispose}；本次测试创建的引擎仍存活：{leftoverEngines.Count} {string.Join(",", leftoverEngines)}");
         if (failures.Count > 0)
         {
             report.AppendLine();

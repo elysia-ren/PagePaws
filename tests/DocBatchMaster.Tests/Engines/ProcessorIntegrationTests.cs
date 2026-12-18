@@ -217,17 +217,16 @@ public sealed class ProcessorIntegrationTests(EngineTestFixture engine)
         AssertPdfIsComplete(bytes);
     }
 
-    /// <summary>不只检查 %PDF 头：版本行、对象结构、交叉引用/对象流与 %%EOF 结尾都必须存在。</summary>
+    /// <summary>用 PDF 解析器真正打开产物：页数、页面文本与内容都必须可读，而不只是匹配字符串特征。</summary>
     private static void AssertPdfIsComplete(byte[] bytes)
     {
-        var text = Encoding.Latin1.GetString(bytes);
-        Assert.Matches(@"^%PDF-1\.\d", text);
-        Assert.Contains(" obj", text);
-        Assert.True(text.Contains("xref", StringComparison.Ordinal) || text.Contains("/ObjStm", StringComparison.Ordinal),
-            "PDF 缺少交叉引用表或对象流");
-        Assert.Contains("%%EOF", text.TrimEnd('\0', '\r', '\n', ' '));
-        // Catalog 可能写成 /Type/Catalog 或 /Type /Catalog，中间可能有空白
-        Assert.Matches(@"/Type\s*/Catalog", text);
+        using var pdf = UglyToad.PdfPig.PdfDocument.Open(bytes);
+        Assert.True(pdf.Version is >= 1.0 and < 2.0, $"PDF 版本异常：{pdf.Version}");   // 解析器读出的版本（如 1.7）
+        Assert.True(pdf.NumberOfPages >= 1, "PDF 没有页面");
+        var pages = pdf.GetPages().ToList();
+        Assert.Equal(pdf.NumberOfPages, pages.Count);
+        var text = string.Join("\n", pages.Select(p => p.Text));
+        Assert.False(string.IsNullOrWhiteSpace(text), "PDF 页面没有任何可读文本");
     }
 
     [Fact]

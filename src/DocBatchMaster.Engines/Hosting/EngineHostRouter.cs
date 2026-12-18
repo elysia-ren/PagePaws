@@ -89,7 +89,7 @@ public sealed class EngineHostRouter : IFileParallelism, IDisposable
         }
     }
 
-    /// <summary>各通道引擎当前报告的进程 PID（只读快照；未启动的通道不包含在内）。</summary>
+    /// <summary>各通道引擎当前的 PID（被动读取，不启动引擎、不排队任务）。</summary>
     public async Task<IReadOnlyList<int>> EngineProcessIdsAsync(CancellationToken token = default)
     {
         List<EngineHostClient> clients;
@@ -97,11 +97,10 @@ public sealed class EngineHostRouter : IFileParallelism, IDisposable
         var pids = new List<int>();
         foreach (var client in clients)
         {
-            if (!client.IsRunning) continue;
             try
             {
-                var info = await client.GetEngineInfoAsync(token).ConfigureAwait(false);
-                if (info.ProcessId > 0) pids.Add(info.ProcessId);
+                var status = await client.GetEngineStatusAsync(token).ConfigureAwait(false);
+                if (status is { ProcessId: > 0 }) pids.Add(status.ProcessId);
             }
             catch (Exception) { /* 通道刚好启动/退出，忽略这一轮采样 */ }
         }

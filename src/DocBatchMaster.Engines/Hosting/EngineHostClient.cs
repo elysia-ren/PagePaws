@@ -201,6 +201,43 @@ public sealed class EngineHostClient : IDisposable
         }
     }
 
+    /// <summary>
+    /// 被动查询当前引擎状态：宿主只读内存里的状态，不会启动 Word/WPS，也不会排队执行任何任务。
+    /// 宿主未运行时返回 null（不启动宿主）。
+    /// </summary>
+    public async Task<EngineHostResponse?> GetEngineStatusAsync(CancellationToken token = default)
+    {
+        Process? process;
+        lock (_gate) process = _process;
+        if (process is not { HasExited: false }) return null;
+
+        var requestId = Interlocked.Increment(ref _nextId);
+        var request = new EngineHostRequest { Id = requestId, Op = "engine_status" };
+        var tcs = new TaskCompletionSource<EngineHostResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate) _pending[requestId] = tcs;
+
+        try
+        {
+            await WriteLineAsync(EngineHostJson.Serialize(request)).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_gate) _pending.Remove(requestId);
+            return null;
+        }
+
+        using var registration = token.Register(() => tcs.TrySetCanceled(token));
+        try
+        {
+            return await tcs.Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            RemovePending(requestId);
+            throw;
+        }
+    }
+
     public async Task<EngineHostResponse> GetEngineInfoAsync(CancellationToken token = default)
     {
         var requestId = Interlocked.Increment(ref _nextId);

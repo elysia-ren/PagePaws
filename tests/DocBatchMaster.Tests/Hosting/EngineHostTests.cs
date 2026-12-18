@@ -211,7 +211,11 @@ public sealed class EngineHostTests
             Assert.True(pdfResult.IsSuccess, pdfResult.Message);
             Assert.NotNull(pdfResult.OutputFilePath);
             Assert.True(File.Exists(pdfResult.OutputFilePath));
-            Assert.Equal("%PDF", Encoding.ASCII.GetString(File.ReadAllBytes(pdfResult.OutputFilePath!), 0, 4));
+            using (var parsedPdf = UglyToad.PdfPig.PdfDocument.Open(pdfResult.OutputFilePath!))
+            {
+                Assert.True(parsedPdf.NumberOfPages >= 1, "PDF 没有页面");
+                Assert.False(string.IsNullOrWhiteSpace(string.Join("\n", parsedPdf.GetPages().Select(p => p.Text))), "PDF 没有可读文本");
+            }
         }
         finally
         {

@@ -49,7 +49,7 @@ dotnet test tests/DocBatchMaster.Tests -a x86   # 单元测试 + WPS Writer 集�
 ```
 
 - 发布目录：`publish/app`（`PagePaws.exe` + `hosts/x64/EngineHost.x64.exe` + `hosts/x86/EngineHost.x86.exe`）；
-- 安装包：`dist/PagePaws-Setup-0.3.7.exe`（约 10.0 MB，框架依赖：目标机器缺 .NET 10 Desktop Runtime 时，安装程序会按顺序尝试多个下载源——NewLife 国内镜像 → Microsoft 官方主源 → Azure CDN → Azure Blob → GitHub Release 备用源；下载慢（低于 80 KB/s）或失败会自动切换，SHA256 校验后请求管理员授权安装；已有运行时直接跳过）；
+- 安装包：`dist/PagePaws-Setup-0.3.8.exe`（约 10.0 MB，框架依赖：目标机器缺 .NET 10 Desktop Runtime 时，安装程序会按顺序尝试多个下载源——NewLife 国内镜像 → Microsoft 官方主源 → Azure CDN → Azure Blob → GitHub Release 备用源；下载慢（低于 80 KB/s）或失败会自动切换，SHA256 校验后请求管理员授权安装；已有运行时直接跳过）；
 - 安装包静默安装/启动/卸载已在本机验证；卸载会清理程序目录以及 `%LocalAppData%\PagePaws`（日志/设置），不删除输出目录里的处理结果。
 - 使用说明见 [docs/使用说明.md](docs/使用说明.md)。
 

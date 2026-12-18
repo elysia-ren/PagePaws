@@ -130,6 +130,23 @@ public sealed class WordComHost : IDisposable
     public Task<EngineInfo> GetEngineInfoAsync(CancellationToken token = default)
         => RunAsync((_, _) => Engine ?? throw new InvalidOperationException("引擎尚未就绪"), token);
 
+    /// <summary>
+    /// 被动查询：只返回当前已存在的引擎信息，绝不启动引擎、也不往工作队列里排任何任务。
+    /// 诊断与压力测试采样用它，避免“为了观察状态反而启动了引擎”。
+    /// </summary>
+    public EngineInfo? TryGetEngineInfo()
+    {
+        try
+        {
+            if (_worker is null || _disposed) return null;
+            return Engine;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private sealed record WorkItem(
         Action<Word.Application> Invoke,
         Action<Exception> Fail,

@@ -198,6 +198,21 @@ while (!exit)
             }
             break;
         }
+        case "engine_status":
+        {
+            // 被动查询：只读当前状态，不启动引擎、不排队。
+            var info = wordHost.TryGetEngineInfo();
+            await WriteAsync(new EngineHostResponse
+            {
+                Id = request.Id,
+                Type = info is null ? "engine_idle" : "engine_info",
+                Ok = true,
+                Product = info?.Product,
+                Version = info?.Version,
+                ProcessId = info?.ProcessId ?? 0,
+            }).ConfigureAwait(false);
+            break;
+        }
         case "engine_info":
         {
             var infoTask = Task.Run(async () =>

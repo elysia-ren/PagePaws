@@ -89,23 +89,34 @@ public sealed class EngineHostRouter : IFileParallelism, IDisposable
         }
     }
 
-    /// <summary>各通道引擎当前的 PID（被动读取，不启动引擎、不排队任务）。</summary>
-    public async Task<IReadOnlyList<int>> EngineProcessIdsAsync(CancellationToken token = default)
+    /// <summary>一轮采样的结果：各通道引擎状态与代数的快照。</summary>
+    public sealed record EngineSnapshot(IReadOnlyList<int> EngineProcessIds, IReadOnlyList<int> Generations);
+
+    /// <summary>一轮采样：被动读取每条已运行通道的引擎 PID 与代数（不启动引擎、不排队任务）。</summary>
+    public async Task<EngineSnapshot> SampleEnginesAsync(CancellationToken token = default)
     {
         List<EngineHostClient> clients;
         lock (_gate) clients = _clients.Values.ToList();
         var pids = new List<int>();
+        var generations = new List<int>();
         foreach (var client in clients)
         {
             try
             {
                 var status = await client.GetEngineStatusAsync(token).ConfigureAwait(false);
-                if (status is { ProcessId: > 0 }) pids.Add(status.ProcessId);
+                if (status is null) continue;
+                generations.Add(status.Generation);
+                if (status.ProcessIds is { Length: > 0 } owned) pids.AddRange(owned);
+                else if (status.ProcessId > 0) pids.Add(status.ProcessId);
             }
-            catch (Exception) { /* 通道刚好启动/退出，忽略这一轮采样 */ }
+            catch (Exception) { /* 通道刚好启动/退出或超时，忽略这一轮 */ }
         }
-        return pids.Distinct().ToList();
+        return new EngineSnapshot(pids.Distinct().ToList(), generations);
     }
+
+    /// <summary>各通道引擎当前的 PID（被动读取，不启动引擎、不排队任务）。</summary>
+    public async Task<IReadOnlyList<int>> EngineProcessIdsAsync(CancellationToken token = default)
+        => (await SampleEnginesAsync(token).ConfigureAwait(false)).EngineProcessIds;
 
     public bool TryGetUsableEngine(out EngineSelection selection, out string reason)
     {

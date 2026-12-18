@@ -55,6 +55,12 @@ public sealed class EngineHostResponse
     public string? Version { get; set; }
 
     public int ProcessId { get; set; }
+
+    /// <summary>引擎全部受管进程 PID（engine_status 被动查询返回；WPS 可能有多个）。</summary>
+    public int[]? ProcessIds { get; set; }
+
+    /// <summary>引擎实例代数：每次启动/回收递增，用于判断是否发生过重启。</summary>
+    public int Generation { get; set; }
 }
 
 /// <summary>宿主进程的 JSON 行协议序列化设置（两端共用，保证字段名一致）。</summary>

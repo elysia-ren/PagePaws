@@ -49,8 +49,22 @@ public sealed class WordComHost : IDisposable
     private Exception? _fatal;
     private volatile bool _disposed;
 
-    /// <summary>当前引擎信息；引擎尚未启动时为 null。</summary>
-    public EngineInfo? Engine { get; private set; }
+    private EngineInfo? _engine;
+
+    /// <summary>当前引擎信息；引擎尚未启动时为 null。跨线程读取用 Volatile 保证可见性。</summary>
+    public EngineInfo? Engine
+    {
+        get => Volatile.Read(ref _engine);
+        private set => Volatile.Write(ref _engine, value);
+    }
+
+    /// <summary>引擎实例代数：每次启动或回收都会递增。并行采样用它判断某条通道是否发生过重启。</summary>
+    public int EngineGeneration => Volatile.Read(ref _engineGeneration);
+
+    /// <summary>正在运行（已启动且未回收）的引擎实例代数；引擎未运行时为 0。用于区分“首次启动”与“重启”。</summary>
+    public int RunningEngineGeneration => Engine is null ? 0 : Volatile.Read(ref _engineGeneration);
+
+    private int _engineGeneration;
 
     /// <summary>可选的日志回调，用于记录不影响使用但值得知道的情况。</summary>
     public Action<string>? Log { get; set; }
@@ -319,6 +333,7 @@ public sealed class WordComHost : IDisposable
         catch (COMException) { /* 读不到版本不影响使用 */ }
 
         Engine = new EngineInfo(product, version, owned[0].Id);
+        Interlocked.Increment(ref _engineGeneration);
 
         // WPS 有关闭最后一个文档就退出的行为：留一个隐藏的空文档占位，批次里才能连续处理多个文件。
         // 这个文档只在 Exit 时由 Quit 一起丢弃（不保存）。
@@ -332,6 +347,7 @@ public sealed class WordComHost : IDisposable
 
     private void ShutdownEngine(Word.Application? app, IReadOnlyList<OwnedProcess> owned)
     {
+        if (Engine is not null) Interlocked.Increment(ref _engineGeneration);
         Engine = null;
         _operationsOnEngine = 0;
         if (app != null && owned.Count > 0)

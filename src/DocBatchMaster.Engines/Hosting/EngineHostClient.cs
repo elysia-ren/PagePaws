@@ -227,8 +227,16 @@ public sealed class EngineHostClient : IDisposable
         }
 
         using var registration = token.Register(() => tcs.TrySetCanceled(token));
+        // 被动查询必须有超时：宿主还活着但管道不返回时，采样不能被永久卡住。
+        var timeout = Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None);
         try
         {
+            var completed = await Task.WhenAny(tcs.Task, timeout).ConfigureAwait(false);
+            if (completed == timeout)
+            {
+                RemovePending(requestId);
+                return null;
+            }
             return await tcs.Task.ConfigureAwait(false);
         }
         catch (OperationCanceledException)

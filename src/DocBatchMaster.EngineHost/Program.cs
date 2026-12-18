@@ -210,6 +210,9 @@ while (!exit)
                 Product = info?.Product,
                 Version = info?.Version,
                 ProcessId = info?.ProcessId ?? 0,
+                // 引擎可能由多个受管进程组成（WPS 常见）：全部返回，残留检测才能覆盖完整。
+                ProcessIds = wordHost.OwnedProcessIds.ToArray(),
+                Generation = wordHost.RunningEngineGeneration,
             }).ConfigureAwait(false);
             break;
         }

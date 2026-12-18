@@ -142,7 +142,7 @@ public sealed class CorpusStressTests
         report.AppendLine($"- 步骤：{string.Join(" → ", steps.Select(s => s.Processor.Name))}");
         report.AppendLine($"- 并行通道：{engine.Router.Lanes}，各步声明并行度：{string.Join("/", steps.Select(s => (s.Processor as IFileParallelism)?.ParallelFileCount.ToString() ?? "串行"))}");
         report.AppendLine();
-        report.AppendLine("| 批次 | 文件数 | 耗时 | 成功 | 跳过 | 失败 | 取消 | 宿主峰值MB(运行中采样) | 宿主句柄峰值 | 引擎峰值MB(运行中采样) | 引擎句柄峰值 | 引擎PID变化 |");
+        report.AppendLine("| 批次 | 文件数 | 耗时 | 成功 | 跳过 | 失败 | 取消 | 宿主总峰值MB(500ms采样) | 宿主句柄峰值 | 引擎总峰值MB(500ms采样) | 引擎句柄峰值 | 引擎实例重启 |");
         report.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|");
 
         var failures = new List<string>();
@@ -151,44 +151,68 @@ public sealed class CorpusStressTests
         var totalSkipped = 0;
         var totalCancelled = 0;
         var totalFiles = 0;
-        var beforeWord = Process.GetProcessesByName(IntPtr.Size == 8 ? "WINWORD" : "wps").Select(p => p.Id).ToHashSet();
+        var createdHostPids = new HashSet<int>();
+        var createdEnginePids = new HashSet<int>();
         var startedAt = DateTime.Now;
-        var enginePidChanges = 0;
+        var engineRestarts = 0;
         var batchIndex = 0;
         var executor = new BatchPipelineExecutor();
+        var generations = new List<int>();
         foreach (var chunk in Chunk(all, batchSize))
         {
             batchIndex++;
             // 运行期间被动采样：只读双方已有的进程状态，不启动引擎、不排队任务。
+            // 口径说明：每 500ms 采样一次，报告的是采样峰值；工作集按“所有通道之和”累计，避免只看到单个进程。
             var peakHostWorkingSet = 0L;
             var peakHostHandles = 0;
             var peakEngineWorkingSet = 0L;
             var peakEngineHandles = 0;
-            var lastEnginePids = new HashSet<int>();
-            var pidChangesThisBatch = 0;
+            var restartsThisBatch = 0;
+            // 先建立基线：否则第一次异步采样可能晚于引擎启动，把“从无到有”误算成重启。
+            try { generations = (await engine.Router.SampleEnginesAsync().ConfigureAwait(false)).Generations.ToList(); }
+            catch (Exception) { }
             var sampling = true;
             var sampler = Task.Run(async () =>
             {
                 while (Volatile.Read(ref sampling))
                 {
+                    var hostTotal = 0L;
+                    var hostHandles = 0;
                     foreach (var pid in engine.Router.RunningHostProcessIds())
                     {
+                        createdHostPids.Add(pid);
                         if (ReadMetricsOrNull(pid) is not { } m) continue;
-                        peakHostWorkingSet = Math.Max(peakHostWorkingSet, m.WorkingSet);
-                        peakHostHandles = Math.Max(peakHostHandles, m.Handles);
+                        hostTotal += m.WorkingSet;
+                        hostHandles += m.Handles;
                     }
-                    IReadOnlyList<int> enginePids = Array.Empty<int>();
-                    try { enginePids = await engine.Router.EngineProcessIdsAsync().ConfigureAwait(false); }
-                    catch (Exception) { }
-                    var current = enginePids.ToHashSet();
-                    if (lastEnginePids.Count > 0 && current.Count > 0 && !current.Overlaps(lastEnginePids)) pidChangesThisBatch++;
-                    if (current.Count > 0) lastEnginePids = current;
-                    foreach (var pid in enginePids)
+                    peakHostWorkingSet = Math.Max(peakHostWorkingSet, hostTotal);
+                    peakHostHandles = Math.Max(peakHostHandles, hostHandles);
+
+                    try
                     {
-                        if (ReadMetricsOrNull(pid) is not { } m) continue;
-                        peakEngineWorkingSet = Math.Max(peakEngineWorkingSet, m.WorkingSet);
-                        peakEngineHandles = Math.Max(peakEngineHandles, m.Handles);
+                        var snapshot = await engine.Router.SampleEnginesAsync().ConfigureAwait(false);
+                        // 按通道比较代数：只要某条通道的代数变化就记一次实例重启，不会因为其它通道 PID 未变而漏记。
+                        // 只在两边都有观测值时比较：通道首次启动（从无到有）不算重启。
+                        if (generations.Count > 0 && generations.Count == snapshot.Generations.Count)
+                        {
+                            for (var i = 0; i < generations.Count; i++)
+                                // 0 表示该通道当时没有运行中的引擎：从 0 变为 1 是首次启动，不算重启。
+                                if (generations[i] > 0 && snapshot.Generations[i] > generations[i]) restartsThisBatch++;
+                        }
+                        generations = snapshot.Generations.ToList();
+                        var engineTotal = 0L;
+                        var engineHandles = 0;
+                        foreach (var pid in snapshot.EngineProcessIds)
+                        {
+                            createdEnginePids.Add(pid);
+                            if (ReadMetricsOrNull(pid) is not { } m) continue;
+                            engineTotal += m.WorkingSet;
+                            engineHandles += m.Handles;
+                        }
+                        peakEngineWorkingSet = Math.Max(peakEngineWorkingSet, engineTotal);
+                        peakEngineHandles = Math.Max(peakEngineHandles, engineHandles);
                     }
+                    catch (Exception) { }
                     await Task.Delay(500).ConfigureAwait(false);
                 }
             });
@@ -198,7 +222,7 @@ public sealed class CorpusStressTests
             stopwatch.Stop();
             Volatile.Write(ref sampling, false);
             await sampler.ConfigureAwait(false);
-            enginePidChanges += pidChangesThisBatch;
+            engineRestarts += restartsThisBatch;
             var success = summary.CountOf(FileOutcome.Success);
             var skipped = summary.CountOf(FileOutcome.Skipped);
             var failed = summary.CountOf(FileOutcome.Failed);
@@ -211,15 +235,12 @@ public sealed class CorpusStressTests
             foreach (var f in summary.Results.Where(r => r.Outcome == FileOutcome.Failed).Take(20))
                 failures.Add($"batch{batchIndex:000} {f.Input.RelativePath}: {f.Message}");
             report.AppendLine($"| {batchIndex} | {summary.Results.Count} | {stopwatch.Elapsed.TotalSeconds:F1}s | {success} | {skipped} | {failed} | {cancelled} | "
-                + $"{peakHostWorkingSet / 1048576.0:F0} | {peakHostHandles} | {peakEngineWorkingSet / 1048576.0:F0} | {peakEngineHandles} | {pidChangesThisBatch} |");
+                + $"{peakHostWorkingSet / 1048576.0:F0} | {peakHostHandles} | {peakEngineWorkingSet / 1048576.0:F0} | {peakEngineHandles} | {restartsThisBatch} |");
             File.WriteAllText(reportFile, report.ToString(), new UTF8Encoding(true));
             Console.WriteLine($"[{Tag}] batch {batchIndex}: {success}/{summary.Results.Count} ok, {failed} failed, {skipped} skipped, {stopwatch.Elapsed.TotalSeconds:F1}s");
         }
 
-        // 多通道时真正跑任务的是 fixture 路由器里的宿主：先记下本次测试创建的宿主和引擎 PID，
-        // 再释放并只检查这些 PID 是否残留（不按进程名检查整台机器，避免误判另一个正在运行的实例）。
-        var createdHostPids = engine.Router.RunningHostProcessIds().ToList();
-        var createdEnginePids = (await engine.Router.EngineProcessIdsAsync().ConfigureAwait(false)).ToList();
+        // 本次测试创建的宿主和引擎已经逐个记录：释放后只检查这些 PID（不按进程名扫描整台机器）。
         engine.Router.Dispose();
         // 引擎进程退出是异步的（宿主关闭 COM 后 Word 可能还要几秒才真正退出），轮询最多 30 秒再下结论。
         var hostAliveAfterDispose = false;
@@ -233,7 +254,7 @@ public sealed class CorpusStressTests
         }
         report.AppendLine();
         report.AppendLine($"- 结束时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}，总耗时：{(DateTime.Now - startedAt).TotalSeconds:F1}s");
-        report.AppendLine($"- 合计：{totalFiles} 个文件，成功 {totalSuccess}，失败 {totalFailed}，跳过 {totalSkipped}，取消 {totalCancelled}；引擎 PID 变化（真实重启）{enginePidChanges} 次");
+        report.AppendLine($"- 合计：{totalFiles} 个文件，成功 {totalSuccess}，失败 {totalFailed}，跳过 {totalSkipped}，取消 {totalCancelled}；引擎实例重启 {engineRestarts} 次（按通道代数变化统计）");
         report.AppendLine($"- 释放后本次测试创建的宿主仍存活：{hostAliveAfterDispose}；本次测试创建的引擎仍存活：{leftoverEngines.Count} {string.Join(",", leftoverEngines)}");
         if (failures.Count > 0)
         {

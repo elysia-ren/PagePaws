@@ -11,24 +11,12 @@
 #define MyAppExeName "PagePaws.exe"
 #define SourceDir "..\publish\app"
 
-; 更新运行时版本时同步修改以下三行（及 tools\README / 发布说明中的记录）。当前为 .NET 10.0.16。
+; 更新运行时版本时同步修改（及 tools\README / 发布说明中的记录）。当前为 .NET 10.0.16。
+; 两个位数都要：界面（PagePaws.exe）与 EngineHost.x64.exe 是 64 位，调用 Microsoft Word；
+; EngineHost.x86.exe 是 32 位，调用 WPS Writer 的 32 位 COM 接口。缺哪个位数就装哪个。
 #define DotNetVersion "10.0.16"
-#define DotNetUrl "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
-#define DotNetSha256 "cb64d47d25e65b95d9a33acacabc8742bf432db2cc687e0642765566fc3a3fd3"
-#define DotNetFileName "windowsdesktop-runtime-10.0.16-win-x64.exe"
-
-; 多下载源（SHA256 相同，下载后统一校验）。
-#ifdef DBM_TEST_SLOW_SOURCE
-; 仅用于构建测试：第一个源指向本机慢速测试服务器，验证速度过低时的自动切换
-#define DotNetUrl1 "http://127.0.0.1:8799/slow-runtime.exe"
-#define DotNetUrl2 "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
-#else
-#define DotNetUrl1 "http://x.newlifex.com/dotNet/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
-#define DotNetUrl2 "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
-#endif
-#define DotNetUrl3 "https://dotnetcli.azureedge.net/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
-#define DotNetUrl4 "https://dotnetcli.blob.core.windows.net/dotnet/WindowsDesktop/10.0.16/windowsdesktop-runtime-10.0.16-win-x64.exe"
-#define DotNetUrl5 "https://github.com/elysia-ren/PagePaws/releases/download/v0.3.8/windowsdesktop-runtime-10.0.16-win-x64.exe"
+#define DotNetSha256X64 "cb64d47d25e65b95d9a33acacabc8742bf432db2cc687e0642765566fc3a3fd3"
+#define DotNetSha256X86 "4c2f5f103cabe571433fd5dea6e8bea2bb7a9128580d4f379cd1cbe5c4e7c1a6"
 
 [Setup]
 AppId={{D6B5A0F4-4F7E-4D0A-9C3B-2A1E5B7C9D10}
@@ -82,10 +70,11 @@ var
 
 function GetTickCount: DWORD; external 'GetTickCount@kernel32.dll stdcall';
 
-// 检测本机是否已安装 .NET 10 Desktop Runtime（WindowsDesktop.App 10.x）。
+// 检测某一位数的 .NET 10 Desktop Runtime（WindowsDesktop.App 10.x）是否已安装。
+// Arch 取 'x64' 或 'x86'：界面与 EngineHost.x64 需要 x64，EngineHost.x86 需要 x86。
 // Inno Setup 是 32 位进程，HKLM\SOFTWARE 会被系统重定向到 WOW6432Node，
-// 官方 .NET 安装器把版本写在 32 位视图；同时检查 HKCU 以覆盖无需管理员的当前账户安装。
-function IsDotNet10DesktopInstalled: Boolean;
+// 官方 .NET 安装器把版本写在 32 位视图；这里仍然四个视图都查，同时覆盖 HKCU 的免管理员安装。
+function IsDotNet10DesktopInstalled(Arch: String): Boolean;
 var
   Names: TArrayOfString;
   I: Integer;
@@ -96,11 +85,9 @@ begin
   // 仅用于构建测试：强制走“缺少运行时”分支
   Exit;
 #endif
-  Key := 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App';
-  // 安装器启用 64 位安装模式后，HKLM/HKCU 的默认视图不一定是 32 位视图，
-  // 官方 .NET 安装器通常把 x64 运行时版本写在 32 位视图（WOW6432Node）。
-  // 这里显式检查 32 位/64 位视图下的 HKLM 与 HKCU。
-  if RegGetValueNames(HKLM32, Key, Names) then
+  Key := 'SOFTWARE\dotnet\Setup\InstalledVersions\' + Arch + '\sharedfx\Microsoft.WindowsDesktop.App';
+  if RegGetValueNames(HKLM32, Key, Names) or RegGetValueNames(HKLM64, Key, Names)
+     or RegGetValueNames(HKCU32, Key, Names) or RegGetValueNames(HKCU64, Key, Names) then
   begin
     for I := 0 to GetArrayLength(Names) - 1 do
     begin
@@ -111,39 +98,26 @@ begin
       end;
     end;
   end;
-  if RegGetValueNames(HKLM64, Key, Names) then
-  begin
-    for I := 0 to GetArrayLength(Names) - 1 do
-    begin
-      if Pos('10.', Names[I]) = 1 then
-      begin
-        Result := True;
-        Exit;
-      end;
-    end;
-  end;
-  if RegGetValueNames(HKCU32, Key, Names) then
-  begin
-    for I := 0 to GetArrayLength(Names) - 1 do
-    begin
-      if Pos('10.', Names[I]) = 1 then
-      begin
-        Result := True;
-        Exit;
-      end;
-    end;
-  end;
-  if RegGetValueNames(HKCU64, Key, Names) then
-  begin
-    for I := 0 to GetArrayLength(Names) - 1 do
-    begin
-      if Pos('10.', Names[I]) = 1 then
-      begin
-        Result := True;
-        Exit;
-      end;
-    end;
-  end;
+end;
+
+// 还缺哪个位数的运行时（'x64'、'x86'，都缺时是 'x64 x86'；都装了是空串）。
+function MissingArchs: String;
+begin
+  Result := '';
+  if not IsDotNet10DesktopInstalled('x64') then Result := Result + 'x64 ';
+  if not IsDotNet10DesktopInstalled('x86') then Result := Result + 'x86 ';
+end;
+
+// 缺的位数在界面上怎么说。
+function MissingArchsText: String;
+var
+  Missing: String;
+begin
+  Missing := MissingArchs;
+  if Missing = 'x64 ' then Result := 'x64'
+  else if Missing = 'x86 ' then Result := 'x86'
+  else if Missing = 'x64 x86 ' then Result := 'x64 与 x86'
+  else Result := '';
 end;
 
 function SourceCount: Integer;
@@ -151,16 +125,50 @@ begin
   Result := 5;
 end;
 
-function SourceUrl(Index: Integer): String;
+// 每个位数的下载地址：同一组镜像源，只换文件名里的位数。
+function SourceUrl(Arch: String; Index: Integer): String;
 begin
   case Index of
-    0: Result := '{#DotNetUrl1}';
-    1: Result := '{#DotNetUrl2}';
-    2: Result := '{#DotNetUrl3}';
-    3: Result := '{#DotNetUrl4}';
-    4: Result := '{#DotNetUrl5}';
+    0:
+#ifdef DBM_TEST_SLOW_SOURCE
+      // 仅用于构建测试：第一个源指向本机慢速测试服务器，验证速度过低时的自动切换
+      Result := 'http://127.0.0.1:8799/slow-runtime-' + Arch + '.exe';
+#else
+      Result := 'http://x.newlifex.com/dotNet/{#DotNetVersion}/windowsdesktop-runtime-{#DotNetVersion}-win-' + Arch + '.exe';
+#endif
+    1: Result := 'https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/{#DotNetVersion}/windowsdesktop-runtime-{#DotNetVersion}-win-' + Arch + '.exe';
+    2: Result := 'https://dotnetcli.azureedge.net/dotnet/WindowsDesktop/{#DotNetVersion}/windowsdesktop-runtime-{#DotNetVersion}-win-' + Arch + '.exe';
+    3: Result := 'https://dotnetcli.blob.core.windows.net/dotnet/WindowsDesktop/{#DotNetVersion}/windowsdesktop-runtime-{#DotNetVersion}-win-' + Arch + '.exe';
+    4: Result := 'https://github.com/elysia-ren/PagePaws/releases/download/v{#MyAppVersion}/windowsdesktop-runtime-{#DotNetVersion}-win-' + Arch + '.exe';
   else
     Result := '';
+  end;
+end;
+
+function SourceSha256(Arch: String): String;
+begin
+  if Arch = 'x86' then Result := '{#DotNetSha256X86}' else Result := '{#DotNetSha256X64}';
+end;
+
+function RuntimeFileName(Arch: String): String;
+begin
+  Result := 'windowsdesktop-runtime-{#DotNetVersion}-win-' + Arch + '.exe';
+end;
+
+// 手动安装时给用户看的链接（每个缺的位数一行）。
+function ManualInstallHint: String;
+var
+  Archs: TStringList;
+  I: Integer;
+begin
+  Result := '';
+  Archs := TStringList.Create;
+  try
+    if Pos('x64', MissingArchs) > 0 then Archs.Add(SourceUrl('x64', 1));
+    if Pos('x86', MissingArchs) > 0 then Archs.Add(SourceUrl('x86', 1));
+    for I := 0 to Archs.Count - 1 do Result := Result + Archs[I] + #13#10;
+  finally
+    Archs.Free;
   end;
 end;
 
@@ -231,20 +239,20 @@ begin
 end;
 
 // 从第 Index 个源下载一次。返回 True 表示下载成功（已校验 SHA256）。
-function TryDownloadFrom(Index: Integer; EnforceSpeed: Boolean): Boolean;
+function TryDownloadFrom(Arch: String; Index: Integer; EnforceSpeed: Boolean): Boolean;
 var
   RuntimeInstaller: String;
   Url: String;
   SourceName: String;
 begin
   Result := False;
-  Url := SourceUrl(Index);
-  SourceName := SourceLabel(Index);
-  RuntimeInstaller := ExpandConstant('{tmp}\{#DotNetFileName}');
+  Url := SourceUrl(Arch, Index);
+  SourceName := SourceLabel(Index) + '（' + Arch + '）';
+  RuntimeInstaller := ExpandConstant('{tmp}\') + RuntimeFileName(Arch);
   DeleteFile(RuntimeInstaller);
 
   DownloadPage.Clear;
-  DownloadPage.Add(Url, '{#DotNetFileName}', '{#DotNetSha256}');
+  DownloadPage.Add(Url, RuntimeFileName(Arch), SourceSha256(Arch));
   SpeedCheckEnabled := EnforceSpeed;
   SlowAbort := False;
   LastSampleTick := 0;
@@ -280,12 +288,13 @@ begin
   MinSpeedKbps := 80;
   DownloadPage := CreateDownloadPage(
     '缺少 .NET 10 Desktop Runtime',
-    '本程序需要 Microsoft .NET 10 Desktop Runtime（x64）。安装程序将自动从多个下载源依次尝试（下载慢或失败会自动切换），安装运行时会出现管理员授权提示。',
+    '本程序需要 Microsoft .NET 10 Desktop Runtime（x64 用于界面与 Word 引擎宿主，x86 用于 WPS 引擎宿主）。安装程序会按需自动从多个下载源依次尝试（下载慢或失败会自动切换），安装运行时时会出现管理员授权提示。',
     @OnDownloadProgress);
   DownloadPage.ShowBaseNameInsteadOfUrl := True;
 end;
 
-function NextButtonClick(CurPageID: Integer): Boolean;
+// 下载并安装某一个位数的运行时。返回 True 表示该位数现在可用（已装或刚装好）。
+function EnsureRuntime(Arch: String): Boolean;
 var
   RuntimeInstaller: String;
   ResultCode: Integer;
@@ -293,21 +302,20 @@ var
   I: Integer;
   Downloaded: Boolean;
 begin
-  Result := True;
-  if CurPageID <> wpReady then Exit;
-
-  if IsDotNet10DesktopInstalled then
+  Result := False;
+  if IsDotNet10DesktopInstalled(Arch) then
   begin
-    Log('已检测到 .NET 10 Desktop Runtime 10.x，无需下载。');
+    Log('已检测到 .NET 10 Desktop Runtime 10.x（' + Arch + '），无需下载。');
+    Result := True;
     Exit;
   end;
 
-  Log('未检测到 .NET 10 Desktop Runtime，开始按顺序尝试多个下载源。');
+  Log('未检测到 .NET 10 Desktop Runtime（' + Arch + '），开始按顺序尝试多个下载源。');
   UserAborted := False;
   Downloaded := False;
   for I := 0 to SourceCount - 1 do
   begin
-    if TryDownloadFrom(I, True) then
+    if TryDownloadFrom(Arch, I, True) then
     begin
       Downloaded := True;
       Break;
@@ -316,10 +324,10 @@ begin
   end;
   if (not Downloaded) and (not UserAborted) then
   begin
-    Log('带速度检查的下载均未成功，开始不限速重试全部下载源。');
+    Log('带速度检查的下载均未成功，开始不限速重试全部下载源（' + Arch + '）。');
     for I := 0 to SourceCount - 1 do
     begin
-      if TryDownloadFrom(I, False) then
+      if TryDownloadFrom(Arch, I, False) then
       begin
         Downloaded := True;
         Break;
@@ -328,65 +336,78 @@ begin
     end;
   end;
 
-  if UserAborted then
-  begin
-    Result := False;
-    Exit;
-  end;
+  if UserAborted then Exit;
   if not Downloaded then
   begin
-    Error := '无法下载 .NET 10 Desktop Runtime，以下下载源都失败了：' + #13#10 + #13#10;
+    Error := '无法下载 .NET 10 Desktop Runtime（' + Arch + '），以下下载源都失败了：' + #13#10 + #13#10;
     for I := 0 to SourceCount - 1 do
-      Error := Error + '  ' + SourceUrl(I) + #13#10;
-    Error := Error + #13#10 + '请检查网络后重试，或手动下载运行时安装包后安装，再重新运行本安装包。';
+      Error := Error + '  ' + SourceUrl(Arch, I) + #13#10;
+    Error := Error + #13#10 + '请检查网络后重试，或手动下载运行时安装包后安装，再重新运行本安装包：' + #13#10 + ManualInstallHint;
     SuppressibleMsgBox(Error, mbCriticalError, MB_OK, IDOK);
-    Result := False;
     Exit;
   end;
 
-  RuntimeInstaller := ExpandConstant('{tmp}\{#DotNetFileName}');
-  Log('已下载 .NET 10 Desktop Runtime：' + RuntimeInstaller);
+  RuntimeInstaller := ExpandConstant('{tmp}\') + RuntimeFileName(Arch);
+  Log('已下载 .NET 10 Desktop Runtime（' + Arch + '）：' + RuntimeInstaller);
 
 #ifdef DBM_SKIP_RUNTIME_INSTALL
   // 仅用于构建测试：验证下载/校验路径，不实际启动运行时安装程序
-  Log('测试模式：跳过实际运行 .NET 10 Desktop Runtime 安装程序。');
+  Log('测试模式：跳过实际运行 .NET 10 Desktop Runtime 安装程序（' + Arch + '）。');
+  Result := True;
 #else
-  Log('启动 .NET 10 Desktop Runtime 安装程序（需要管理员授权）。');
+  Log('启动 .NET 10 Desktop Runtime 安装程序（' + Arch + '，需要管理员授权）。');
   if not ShellExec('runas', RuntimeInstaller, '/install /quiet /norestart', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
   begin
-    Log('无法启动 .NET 10 Desktop Runtime 安装程序，退出码：' + IntToStr(ResultCode));
+    Log('无法启动 .NET 10 Desktop Runtime 安装程序（' + Arch + '），退出码：' + IntToStr(ResultCode));
     SuppressibleMsgBox(
-      '无法启动 .NET 10 Desktop Runtime 安装程序（可能取消了管理员授权）。' + #13#10 +
-      '请以管理员身份重新运行本安装包，或手动安装：' + #13#10 + '{#DotNetUrl}',
+      '无法启动 .NET 10 Desktop Runtime 安装程序（' + Arch + '，可能取消了管理员授权）。' + #13#10 +
+      '请以管理员身份重新运行本安装包，或手动安装：' + #13#10 + ManualInstallHint,
       mbCriticalError, MB_OK, IDOK);
-    Result := False;
     Exit;
   end;
-  Log(' .NET 10 Desktop Runtime 安装程序退出码：' + IntToStr(ResultCode));
+  Log(' .NET 10 Desktop Runtime 安装程序（' + Arch + '）退出码：' + IntToStr(ResultCode));
   if (ResultCode <> 0) and (ResultCode <> 1638) and (ResultCode <> 1641) and (ResultCode <> 3010) then
   begin
     SuppressibleMsgBox(
-      '安装 .NET 10 Desktop Runtime 失败（退出码 ' + IntToStr(ResultCode) + '）。' + #13#10 +
-      '请手动安装后再运行本安装包：' + #13#10 + '{#DotNetUrl}',
+      '安装 .NET 10 Desktop Runtime（' + Arch + '）失败（退出码 ' + IntToStr(ResultCode) + '）。' + #13#10 +
+      '请手动安装后再运行本安装包：' + #13#10 + ManualInstallHint,
       mbCriticalError, MB_OK, IDOK);
-    Result := False;
     Exit;
   end;
   if (ResultCode = 3010) or (ResultCode = 1641) then
     DotNetNeedsRestart := True;
 
-  if not IsDotNet10DesktopInstalled then
+  if not IsDotNet10DesktopInstalled(Arch) then
   begin
-    Log(' .NET 10 Desktop Runtime 安装后仍未检测到 10.x。');
+    Log(' .NET 10 Desktop Runtime（' + Arch + '）安装后仍未检测到 10.x。');
     SuppressibleMsgBox(
-      '安装程序未能检测到 .NET 10 Desktop Runtime 10.x。' + #13#10 +
-      '如果提示需要重启，请重启电脑后再运行本安装包；否则请手动安装：' + #13#10 + '{#DotNetUrl}',
+      '安装程序未能检测到 .NET 10 Desktop Runtime 10.x（' + Arch + '）。' + #13#10 +
+      '如果提示需要重启，请重启电脑后再运行本安装包；否则请手动安装：' + #13#10 + ManualInstallHint,
       mbCriticalError, MB_OK, IDOK);
+    Exit;
+  end;
+  Log('已检测到 .NET 10 Desktop Runtime 10.x（' + Arch + '）。');
+  Result := True;
+#endif
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID <> wpReady then Exit;
+
+  // 界面和 Word 引擎宿主是 64 位，WPS 引擎宿主是 32 位：两个位数各自检查、各自安装。
+  if not EnsureRuntime('x64') then
+  begin
     Result := False;
     Exit;
   end;
-  Log('已检测到 .NET 10 Desktop Runtime 10.x，继续安装本程序。');
-#endif
+  if not EnsureRuntime('x86') then
+  begin
+    Result := False;
+    Exit;
+  end;
+  Log('x64 与 x86 运行时均已就绪，继续安装本程序。');
 end;
 
 function NeedRestart(): Boolean;

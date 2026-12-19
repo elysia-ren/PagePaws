@@ -20,6 +20,7 @@ public sealed class EngineHostRouter : IFileParallelism, IDisposable
     private readonly Dictionary<(EngineBitness Bitness, int Slot), EngineHostClient> _clients = new();
     private int _lanes = 1;
     private bool _disposed;
+    private bool _wpsRegistrationAttempted;
 
     public EngineHostRouter(string? hostDirectoryOverride = null, Func<EngineProbeResult>? probe = null)
     {
@@ -121,11 +122,30 @@ public sealed class EngineHostRouter : IFileParallelism, IDisposable
     public bool TryGetUsableEngine(out EngineSelection selection, out string reason)
     {
         selection = GetSelection();
+
+        // WPS 装了却没开“第三方软件兼容”时，普通用户很难自己找到开关：程序替他把当前用户的 COM 注册补上后重新探测。
+        // 只在这次实例里尝试一次；写的是 HKCU，不需要管理员权限，也不会覆盖真实 Word 的注册。
         if (!selection.Found)
         {
-            reason = selection.NeedsUserChoice
-                ? "检测到多个文档引擎，请先选择默认引擎（设置里可以改）"
-                : "未找到可用的文档引擎（未安装 Microsoft Word 或 WPS Writer）；OpenXML 步骤仍可使用";
+            var probe = _probe();
+            if (probe.WpsInstalledButNotCompatible && !_wpsRegistrationAttempted)
+            {
+                _wpsRegistrationAttempted = true;
+                var registration = WpsCompatibilityRegistrar.EnsureWpsRegistered(probe.WpsExecutablePath);
+                if (registration.Changed || registration.Usable)
+                    selection = GetSelection();
+            }
+        }
+
+        if (!selection.Found)
+        {
+            var probe = _probe();
+            reason = probe.WpsInstalledButNotCompatible
+                ? "检测到已安装 WPS Writer，但无法为它注册 Word 自动化接口（可能被安全软件拦截）。"
+                  + "可尝试在 WPS 中打开「配置工具 → 高级 → 兼容设置」，勾选“WPS Office 兼容第三方系统和软件”，然后重启本程序。"
+                : selection.NeedsUserChoice
+                    ? "检测到多个文档引擎，请先选择默认引擎（设置里可以改）"
+                    : "未找到可用的文档引擎（未安装 Microsoft Word 或 WPS Writer）；OpenXML 步骤仍可使用";
             return false;
         }
 

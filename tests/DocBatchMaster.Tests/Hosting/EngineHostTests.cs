@@ -113,6 +113,21 @@ public sealed class EngineHostTests
     }
 
     [Fact]
+    public void Router_WpsInstalledButNotCompatibleExplainsInsteadOfSayingNoEngine()
+    {
+        var probe = new EngineProbeResult(null, null) { WpsInstalledButNotCompatible = true, WpsExecutablePath = @"C:\WPS\wps.exe" };
+        using var router = new EngineHostRouter(probe: () => probe);
+
+        Assert.False(router.TryGetUsableEngine(out _, out var reason));
+        // 本机装了 WPS（开发机就有）：自动注册成功的话这一句就不会出现；
+        // 注册不了时才给出 WPS 配置工具的引导，而不是笼统的“未找到引擎”。
+        Assert.True(
+            reason.Contains("WPS") && (reason.Contains("兼容") || reason.Contains("注册")),
+            reason);
+        Assert.DoesNotContain("未找到可用的文档引擎", reason);
+    }
+
+    [Fact]
     public void Router_SingleWordUsesX64Host()
     {
         using var router = new EngineHostRouter(probe: () => new EngineProbeResult(@"C:\Word\WINWORD.EXE", null))
